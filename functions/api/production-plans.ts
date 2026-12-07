@@ -1,4 +1,5 @@
 import { parseProductionUps } from '../../src/features/production-planning/productionUps'
+import { productionPlanningBalance } from '../../lib/productionPlanningBalance'
 import { readProductionPlanningItems } from '../../lib/productionPlanningItems'
 import { getZohoSalesOrderById } from '../../lib/salesOrders'
 import { cachedSalesOrder } from '../../lib/salesOrderCache'
@@ -476,8 +477,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
       return json({ error: 'Only Open, Confirmed or Partially Invoiced Sales Orders can be pushed to production.' }, 409)
     for (const [lineId, quantity] of quantities) {
       const remote = remoteLines.get(lineId)!
-      const remainingQuantity = Math.max(0, remote.line.quantity - remote.line.quantity_invoiced)
-      const balance = Math.max(0, remainingQuantity - (planned.get(lineId) ?? 0))
+      const balance = productionPlanningBalance(remote.line.quantity, remote.line.quantity_invoiced, planned.get(lineId) ?? 0)
       if (quantity > balance)
         return json(
           {
@@ -564,7 +564,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
             deliveryDates.get(lineId),
             line.quantity,
             previous,
-            Math.max(0, line.quantity - line.quantity_invoiced - previous),
+            productionPlanningBalance(line.quantity, line.quantity_invoiced, previous),
             quantity,
             topSheetQuantities.get(lineId),
             twoPlyQuantities.get(lineId),

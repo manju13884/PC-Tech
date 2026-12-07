@@ -2,6 +2,16 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { calculateTwoPlyQuantity } from '../src/features/production-planning/productionPlanningCalculations.ts'
+import { productionPlanningBalance } from '../lib/productionPlanningBalance.ts'
+
+test('planning balance assumes invoiced and planned quantities overlap', () => {
+  assert.equal(productionPlanningBalance(5000, 3269, 2718), 1731)
+  assert.equal(productionPlanningBalance(5000, 1977, 2750), 2250)
+  assert.equal(productionPlanningBalance(100, 20, 80), 20)
+  assert.equal(productionPlanningBalance(100, 80, 20), 20)
+  assert.equal(productionPlanningBalance(100, 0, 0), 100)
+  assert.equal(productionPlanningBalance(100, 110, 90), 0)
+})
 
 test('Production Planning reuses the existing menu and supports multi-order planning', async () => {
   const [dashboard, component] = await Promise.all([
@@ -98,12 +108,12 @@ test('Production Plan persistence is additive, audited, and concurrency guarded'
   assert.doesNotMatch(migration, /\b(?:DELETE|DROP|TRUNCATE|REPLACE)\b/i)
   assert.match(prepareApi, /SUM\(line\.production_quantity\)/)
   assert.match(prepareApi, /orderedQuantity - invoicedQuantity/)
-  assert.match(prepareApi, /remainingQuantity - childPreviouslyPlanned/)
+  assert.match(prepareApi, /productionPlanningBalance\(orderedQuantity, invoicedQuantity, childPreviouslyPlanned\)/)
   assert.match(prepareApi, /\['open', 'confirmed', 'partiallyinvoiced', 'overdue'\]/)
   assert.match(prepareApi, /SPECIFICATION_MISSING/)
   assert.match(saveApi, /getZohoSalesOrderById/)
   assert.match(saveApi, /Box Qty cannot exceed the available Remaining Qty/)
-  assert.match(saveApi, /remote\.line\.quantity - remote\.line\.quantity_invoiced/)
+  assert.match(saveApi, /productionPlanningBalance\(remote\.line\.quantity, remote\.line\.quantity_invoiced, planned\.get\(lineId\) \?\? 0\)/)
   assert.match(saveApi, /\['open', 'confirmed', 'partiallyinvoiced', 'overdue'\]/)
   assert.match(saveApi, /if \(productionDate < minimumDate\)/)
   assert.doesNotMatch(saveApi, /productionDate < minimumDate \|\| deliveryDate < minimumDate/)

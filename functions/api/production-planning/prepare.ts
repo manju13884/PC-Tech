@@ -1,4 +1,5 @@
 import { readProductionPlanningItems } from '../../../lib/productionPlanningItems'
+import { productionPlanningBalance } from '../../../lib/productionPlanningBalance'
 import { getZohoSalesOrderById } from '../../../lib/salesOrders'
 import { cachedSalesOrder } from '../../../lib/salesOrderCache'
 import type { ZohoEnv } from '../../../lib/zoho'
@@ -182,7 +183,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
         const invoicedQuantity = additional ? 0 : Math.min(line.quantity, Math.max(0, line.quantity_invoiced))
         const remainingQuantity = Math.max(0, orderedQuantity - invoicedQuantity)
         const childPreviouslyPlanned = planned.get(planningLineId) ?? 0
-        const balance = Math.max(0, remainingQuantity - childPreviouslyPlanned)
+        const balance = productionPlanningBalance(orderedQuantity, invoicedQuantity, childPreviouslyPlanned)
         let attributes: Record<string, unknown> = {}
         try {
           attributes = mapping?.attributes_json
