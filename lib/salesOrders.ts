@@ -239,7 +239,7 @@ export async function getProductionPlanningCustomerIds(env?: ZohoEnv): Promise<s
     for (const value of pageOrders) {
       const order = mapSalesOrder(value, '')
       const status = (order?.status ?? '').toLowerCase().replace(/[^a-z]/g, '')
-      if (order?.customer_id && ['open', 'confirmed', 'partiallyinvoiced'].includes(status)) customerIds.add(order.customer_id)
+      if (order?.customer_id && ['open', 'confirmed', 'partiallyinvoiced', 'overdue'].includes(status)) customerIds.add(order.customer_id)
     }
     hasMorePage = response.page_context?.has_more_page ?? pageOrders.length === SALES_ORDERS_PER_PAGE
     page += 1

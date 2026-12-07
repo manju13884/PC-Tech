@@ -471,7 +471,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
     const selectedItems = await readProductionPlanningItems(db)
     if ([...quantities.keys()].some((id) => !selectedItems.has(remoteLines.get(id)!.line.item_id)))
       return json({ error: 'An item is no longer selected for Production Planning. Refresh and retry.' }, 409)
-    const allowedStatuses = new Set(['open', 'confirmed', 'partiallyinvoiced'])
+    const allowedStatuses = new Set(['open', 'confirmed', 'partiallyinvoiced', 'overdue'])
     if (orders.some((order) => !allowedStatuses.has((order.status ?? '').toLowerCase().replace(/[^a-z]/g, ''))))
       return json({ error: 'Only Open, Confirmed or Partially Invoiced Sales Orders can be pushed to production.' }, 409)
     for (const [lineId, quantity] of quantities) {

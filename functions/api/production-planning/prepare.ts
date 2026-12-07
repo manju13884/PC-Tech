@@ -163,7 +163,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
       if (!latestDimensions.has(row.specification_id)) latestDimensions.set(row.specification_id, row)
     }
     const selectedItems = await readProductionPlanningItems(db)
-    const openStatuses = new Set(['open', 'confirmed', 'partiallyinvoiced'])
+    const openStatuses = new Set(['open', 'confirmed', 'partiallyinvoiced', 'overdue'])
 
     const lines = orders.flatMap((order) => {
       const normalizedStatus = (order.status ?? '')
