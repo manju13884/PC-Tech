@@ -10,6 +10,7 @@ test('2 Ply Rolls use exactly the mapped Top and Flute specification layers', ()
     { layer_name: 'Fluting', gsm: '120', bf_rct: '16', shade: 'Natural', flute: '' },
   ]
   assert.equal(isTwoPlyRoll('2 Ply Rolls'), true)
+  assert.equal(isTwoPlyRoll('2PLY corrugated ROLL W-1000mm'), true)
   assert.equal(isTwoPlyRoll('Corrugated Box'), false)
   assert.deepEqual(twoPlyRollLayers(layers), { top: layers[0], flute: layers[1] })
   assert.equal(twoPlyRollLayerName(layers[0].layer_name, true), 'Top')

@@ -7,7 +7,7 @@ export interface TwoPlyPaperLayer {
 }
 
 export const isTwoPlyRoll = (...values: Array<string | null | undefined>): boolean =>
-  values.some((value) => /\b2\s*ply\s*rolls?\b/i.test(value ?? ''))
+  values.some((value) => /\b2\s*ply\s*(?:corrugated\s+)?rolls?\b/i.test(value ?? ''))
 
 export function twoPlyRollLayers<T extends TwoPlyPaperLayer>(layers: T[]): { top?: T; flute?: T } {
   const top = layers.find((layer) => /\btop\b/i.test(layer.layer_name ?? '')) ?? layers[0]

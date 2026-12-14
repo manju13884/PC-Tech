@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { cachedSalesOrder, cachedCustomerSalesOrders, SALES_ORDER_CACHE_TTL_MS } from '../lib/salesOrderCache.ts'
+import { cachedSalesOrder, cachedCustomerSalesOrders, cachedProductionPlanningCustomerIds, SALES_ORDER_CACHE_TTL_MS } from '../lib/salesOrderCache.ts'
 
 const order = { salesorder_id: 'so1', salesorder_number: 'SO-1', customer_id: 'c1', status: 'open', order_status: 'open', total: 100, line_items: [
   { line_item_id: 'l1', item_id: 'i1', name: 'Box', description: '', quantity: 10, quantity_invoiced: 0, unit: 'Nos', rate: 10, amount: 100 },
@@ -18,6 +18,19 @@ function database() {
   } } as unknown as Parameters<typeof cachedSalesOrder>[0]
   return { env, rows }
 }
+
+test('planning customer IDs are reused until expired and isolated by organization', async () => {
+  const { env, rows } = database()
+  let calls = 0
+  const load = async () => { calls++; return ['c1'] }
+  assert.deepEqual(await cachedProductionPlanningCustomerIds(env, load), ['c1'])
+  assert.deepEqual(await cachedProductionPlanningCustomerIds(env, load), ['c1'])
+  await cachedProductionPlanningCustomerIds({ ...env, ZOHO_ORG_ID: 'org2' }, load)
+  assert.equal(calls, 2)
+  rows.set('org1:production-planning-customers', { payload_json: '["c1"]', refreshed_at: new Date(Date.now() - SALES_ORDER_CACHE_TTL_MS - 1).toISOString() })
+  await cachedProductionPlanningCustomerIds(env, load)
+  assert.equal(calls, 3)
+})
 
 test('mapping data is reused by planning without another Zoho read', async () => {
   const { env } = database()

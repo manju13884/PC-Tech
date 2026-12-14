@@ -44,6 +44,11 @@ export async function onRequestGet(context: Context): Promise<Response> {
 
   const stockId = Number(url.searchParams.get('inventory_stock_id'))
   if (url.searchParams.get('transactions') === '1') {
+    if (Number.isInteger(stockId) && stockId < 0) {
+      const board = await context.env.DB.prepare(`SELECT id, quantity, created_at FROM inventory_board_receipts WHERE id = ? AND created_at < datetime(?,'+1 day','-5 hours','-30 minutes')`).bind(-stockId, asOnDate).first<{ id: number; quantity: number; created_at: string }>()
+      if (!board) return json({ error: 'Board receipt was not found.' }, 404)
+      return json({ transactions: [{ transaction_date: board.created_at, transaction_type: 'Material Receipt', reference_number: `PCB-${String(board.id).padStart(4, '0')}`, in_qty: board.quantity, out_qty: 0, balance: board.quantity, uom: 'Boards', source: 'MATERIAL_INVENTORY', created_by: '', approved_by: '' }] })
+    }
     if (!Number.isInteger(stockId) || stockId <= 0) return json({ error: 'Inventory stock record is required.' }, 400)
     const initial = await context.env.DB.prepare(
       `SELECT m.id, m.material_no, m.created_at,
@@ -79,6 +84,8 @@ export async function onRequestGet(context: Context): Promise<Response> {
 
   const clauses = [`m.created_at < datetime(?,'+1 day','-5 hours','-30 minutes')`]
   const filterValues: unknown[] = [asOnDate]
+  const boardClauses = [`b.created_at < datetime(?,'+1 day','-5 hours','-30 minutes')`]
+  const boardValues: unknown[] = [asOnDate]
   const filters: Array<[string, string]> = [
     ['material_type', 'm.material_type = ?'], ['paper_type', 'm.paper_type = ?'],
     ['reel_number', 'm.reel_number LIKE ?'], ['gsm', 'm.gsm = ?'], ['bf', 'm.bf = ?'],
@@ -91,6 +98,14 @@ export async function onRequestGet(context: Context): Promise<Response> {
   }
   const material = url.searchParams.get('material')?.trim()
   if (material) { clauses.push('(m.material_no LIKE ? OR m.item_name LIKE ?)'); filterValues.push(`%${material}%`, `%${material}%`) }
+  const materialType = url.searchParams.get('material_type')?.trim()
+  if (materialType && materialType !== 'Boards') boardClauses.push('0')
+  if (['paper_type', 'reel_number', 'gsm', 'bf', 'reel_size', 'color'].some((key) => url.searchParams.get(key)?.trim())) boardClauses.push('0')
+  const supplier = url.searchParams.get('supplier')?.trim()
+  if (supplier) { boardClauses.push('b.vendor_name = ?'); boardValues.push(supplier) }
+  const po = url.searchParams.get('po_number')?.trim()
+  if (po) { boardClauses.push('b.purchase_order_number LIKE ?'); boardValues.push(`%${po}%`) }
+  if (material) { boardClauses.push("('PCB-' || printf('%04d', b.id) LIKE ? OR b.item_name LIKE ?)"); boardValues.push(`%${material}%`, `%${material}%`) }
   const stockStatus = url.searchParams.get('stock_status')?.trim().toUpperCase() ?? ''
   const statusClause = stockStatus === 'IN_STOCK' ? 'closing_stock > 0' : stockStatus === 'ZERO_STOCK' ? 'ABS(closing_stock) < 0.000001' : ''
   const sortMap: Record<string, string> = { material_type: 'material_type', material: 'material_no', gsm: 'gsm', bf: 'bf', reel_size: 'reel_size_cm', closing_stock: 'closing_stock', last_transaction: 'last_transaction_date' }
@@ -143,14 +158,22 @@ export async function onRequestGet(context: Context): Promise<Response> {
         CASE WHEN EXISTS (SELECT 1 FROM material_inventory_edit_requests mier WHERE mier.inventory_stock_id=m.id AND mier.status='PENDING_APPROVAL')
           THEN 1 ELSE 0 END AS edit_pending,
         CASE WHEN ld.last_transaction > m.created_at THEN ld.last_transaction ELSE m.created_at END last_transaction_date,
-        m.created_at AS received_date
+        m.created_at AS received_date, NULL AS ply, NULL AS board_length_mm, NULL AS board_width_mm
       FROM material_inventory_records m
       LEFT JOIN ledger_all la ON la.inventory_stock_id=m.id
       LEFT JOIN ledger_asof ld ON ld.inventory_stock_id=m.id
       LEFT JOIN inventory_reel_reservations reservation ON reservation.inventory_stock_id=m.id AND reservation.status='ACTIVE'
       WHERE ${clauses.join(' AND ')}
+      UNION ALL
+      SELECT -b.id, 'Boards', 'PCB-' || printf('%04d', b.id), '', '', NULL, NULL, NULL,
+        '', b.vendor_id, b.vendor_name, b.purchase_order_id, b.purchase_order_number,
+        b.purchase_order_line_item_id, b.item_name, b.item_description, b.po_quantity, b.po_unit, '',
+        0, b.status, 0, b.quantity, 0, 0, 0, 0, b.quantity, 'Boards',
+        CASE WHEN b.status = 'Hold' THEN 'Hold' ELSE 'Available' END, NULL, 0, 0, 0,
+        b.created_at, b.created_at, b.ply, b.length_mm, b.width_mm
+      FROM inventory_board_receipts b WHERE ${boardClauses.join(' AND ')}
     )`
-  const commonValues = [asOnDate, ...filterValues]
+  const commonValues = [asOnDate, ...filterValues, ...boardValues]
   const whereStatus = statusClause ? `WHERE ${statusClause}` : ''
   const [count, rows, totals] = await Promise.all([
     context.env.DB.prepare(`${cte} SELECT COUNT(*) count FROM report ${whereStatus}`).bind(...commonValues).first<{ count: number }>(),

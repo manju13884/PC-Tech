@@ -74,11 +74,9 @@ export async function onRequestPost(context: Context): Promise<Response> {
       order.line_items.map((line) => line.line_item_id),
     )
     if (lineIds.length === 0)
-      return json(
-        { error: 'The selected Sales Orders have no eligible line items.' },
-        400,
-      )
-    const placeholders = lineIds.map(() => '?').join(', ')
+      return json({ lines: [] })
+    const placeholders = 'SELECT value FROM json_each(?)'
+    const lineIdsJson = JSON.stringify(lineIds)
     const [plannedResult, mappingResult, machineResult] = await Promise.all([
       db
         .prepare(
@@ -91,7 +89,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
            AND plan.status IN ('PLANNED', 'TAKEN_FOR_PRODUCTION', 'PARTIALLY_COMPLETED', 'COMPLETED', 'ON_HOLD')
          GROUP BY line.zoho_sales_order_line_item_id`,
         )
-        .bind(...lineIds, ...lineIds)
+        .bind(lineIdsJson, lineIdsJson)
         .all<{ line_id: string; planned_quantity: number }>(),
       db
         .prepare(
@@ -113,7 +111,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
          INNER JOIN product_specification_records spec ON spec.id = child.product_specification_id
          WHERE child.sales_order_line_item_id IN (${placeholders}) AND child.is_active = 1`,
         )
-        .bind(...lineIds, ...lineIds)
+        .bind(lineIdsJson, lineIdsJson)
         .all<{
           line_id: string
           source_line_id: string
@@ -155,10 +153,10 @@ export async function onRequestPost(context: Context): Promise<Response> {
       `SELECT line.customer_product_specification_id AS specification_id, line.deckle_size, line.cut_length_cm
        FROM production_plan_lines line
        INNER JOIN production_plans plan ON plan.id = line.production_plan_id
-       WHERE line.customer_product_specification_id IN (${specificationIds.map(() => '?').join(', ')})
+       WHERE line.customer_product_specification_id IN (SELECT value FROM json_each(?))
          AND plan.deleted_at IS NULL
        ORDER BY plan.created_at DESC, plan.id DESC, line.id DESC`,
-    ).bind(...specificationIds).all<{ specification_id: number; deckle_size: string | null; cut_length_cm: number | null }>() : { results: [] }
+    ).bind(JSON.stringify(specificationIds)).all<{ specification_id: number; deckle_size: string | null; cut_length_cm: number | null }>() : { results: [] }
     const latestDimensions = new Map<number, { deckle_size: string | null; cut_length_cm: number | null }>()
     for (const row of previousDimensions.results ?? []) {
       if (!latestDimensions.has(row.specification_id)) latestDimensions.set(row.specification_id, row)

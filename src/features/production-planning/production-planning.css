@@ -4,6 +4,10 @@
 .production-planning-workspace .product-spec-toolbar span { padding-left:.5rem; color:#64748b; font-size:.62rem; font-weight:500; }
 .production-planning-filterbar { grid-template-columns:minmax(220px,1fr) minmax(220px,1fr) auto; align-items:end; gap:.5rem; padding:.55rem .65rem; border-color:#d7e1ed; background:#f8fbff; box-shadow:0 1px 3px rgb(15 23 42 / 4%); }
 .production-planning-filterbar button { min-width:132px; background:linear-gradient(90deg,#1d4ed8,#3b82f6); box-shadow:0 2px 5px rgb(37 99 235 / 18%); }
+.production-planning-filterbar .production-missing-filter { display:flex; flex-direction:row; align-items:center; gap:.55rem; height:32px; box-sizing:border-box; padding:0 .7rem; border:1px solid #e5a329; border-radius:6px; background:#fff5d9; color:#713f12; cursor:pointer; }
+.production-planning-filterbar .production-missing-filter span { color:#713f12; font-size:.68rem; font-weight:800; }
+.production-planning-filterbar .production-missing-filter input { width:17px; height:17px; flex:0 0 17px; margin:0; accent-color:#b45309; }
+.production-planning-filterbar .production-missing-filter:focus-within { outline:2px solid #d97706; outline-offset:2px; }
 .production-planning-message,.production-planning-alert { display:flex; align-items:center; gap:.4rem; margin:0; padding:.48rem .65rem; border:1px solid #dbe3ee; border-radius:5px; background:#f8fafc; color:#64748b; font-size:.67rem; }
 .production-planning-message.is-error,.production-planning-alert.is-error { border-color:#fecaca; background:#fff7f7; color:#b42318; }
 .production-selection-panel,.production-lines-panel { overflow:hidden; padding:0; border-color:#d7e1ed; background:#fff; }

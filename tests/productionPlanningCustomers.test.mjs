@@ -29,11 +29,12 @@ test('customer lookup requires Production Planning access', async () => {
   let role = null
   const db = { prepare: () => ({ bind: () => ({ first: async () => role === 'allowed' ? { allowed: 1 } : null }) }) }
   const imports = {
-    '../../../lib/salesOrders': { getProductionPlanningCustomerIds: async () => ['customer-1'] },
+    '../../../lib/salesOrders': { getProductionPlanningCustomerIds: async () => ['customer-1'], getProductionPlanningOrders: async () => [{ salesorder_id: 'order-1' }] },
+    '../../../lib/salesOrderCache': { cachedProductionPlanningCustomerIds: async (_env, load) => load(), cachedProductionPlanningOrders: async (_env, load) => load() },
     '../../lib/authenticatedUser': { getAuthenticatedUser: async () => role ? { roleId: 1, roleName: 'SALES' } : null },
   }
   runInNewContext(ts.transpileModule(readFileSync('functions/api/production-planning/customers.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    exports, Response, console, require: name => imports[name],
+    exports, Response, URL, console, require: name => imports[name],
   })
   const context = { request: new Request('https://example.test/'), env: { DB: db } }
   assert.equal((await exports.onRequestGet(context)).status, 401)
@@ -43,4 +44,6 @@ test('customer lookup requires Production Planning access', async () => {
   const response = await exports.onRequestGet(context)
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), ['customer-1'])
+  const orders = await exports.onRequestGet({ ...context, request: new Request('https://example.test/?orders=true') })
+  assert.deepEqual(await orders.json(), [{ salesorder_id: 'order-1' }])
 })

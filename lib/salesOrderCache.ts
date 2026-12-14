@@ -64,3 +64,13 @@ export function cachedCustomerSalesOrders(
   return readThrough(env, `${env.ZOHO_ORG_ID ?? ''}:customer:${customerId}`, load, (value) =>
     Array.isArray(value) && value.every((order) => isOrder(order) && order.customer_id === customerId), force)
 }
+
+export function cachedProductionPlanningCustomerIds(env: Env, load: () => Promise<string[]>) {
+  return readThrough(env, `${env.ZOHO_ORG_ID ?? ''}:production-planning-customers`, load, (value) =>
+    Array.isArray(value) && value.every((id) => typeof id === 'string'), false)
+}
+
+export function cachedProductionPlanningOrders(env: Env, load: () => Promise<SalesOrderSummary[]>) {
+  return readThrough(env, `${env.ZOHO_ORG_ID ?? ''}:production-planning-orders`, load, (value) =>
+    Array.isArray(value) && value.every(isOrder), false)
+}

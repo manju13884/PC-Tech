@@ -1,5 +1,6 @@
 import { parseProductionUps } from '../../src/features/production-planning/productionUps'
 import { productionPlanningBalance } from '../../lib/productionPlanningBalance'
+import { isTwoPlyRoll } from '../../src/features/production-planning/twoPlyRollComposition'
 import { readProductionPlanningItems } from '../../lib/productionPlanningItems'
 import { getZohoSalesOrderById } from '../../lib/salesOrders'
 import { cachedSalesOrder } from '../../lib/salesOrderCache'
@@ -310,7 +311,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
   const fluteRuns = new Map<string, string>()
   const upsValues = new Map<string, number>()
   const deckleSizes = new Map<string, string>()
-  const cutLengthsCm = new Map<string, number>()
+  const cutLengthsCm = new Map<string, number | null>()
   const orderIds = new Set<string>()
   for (const entry of submitted) {
     const orderId =
@@ -332,7 +333,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
     if (!Number.isFinite(deckleSizeCm) || deckleSizeCm <= 0)
       return json({ error: 'Every included row requires a valid positive Deckle Size in CM.' }, 400)
     const deckleSize = String(Number((deckleSizeCm * 10).toFixed(3)))
-    const cutLengthCm = Number(entry.cutLengthCm)
+    const cutLengthCm = entry.cutLengthCm == null || entry.cutLengthCm === '' ? null : Number(entry.cutLengthCm)
     const productionDate =
       typeof entry.productionDate === 'string' ? entry.productionDate.trim() : ''
     const deliveryDate =
@@ -350,8 +351,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
       !lineId ||
       !Number.isFinite(quantity) ||
       quantity <= 0 ||
-      !Number.isFinite(cutLengthCm) ||
-      cutLengthCm <= 0 ||
+      (cutLengthCm !== null && (!Number.isFinite(cutLengthCm) || cutLengthCm <= 0)) ||
       quantities.has(lineId)
     ) {
       return json(
@@ -450,6 +450,13 @@ export async function onRequestPost(context: Context): Promise<Response> {
     const mappings = new Map(
       (mappingResult.results ?? []).map((row) => [row.line_id, row]),
     )
+    for (const [lineId, cutLength] of cutLengthsCm) {
+      const mapping = mappings.get(lineId)
+      const sourceLine = remoteLines.get(mapping?.source_line_id ?? lineId)?.line
+      if (cutLength == null && !isTwoPlyRoll(mapping?.item_name, mapping?.product_name, mapping?.specification_type, sourceLine?.name, sourceLine?.description)) {
+        return json({ error: 'Cut Length is required for products other than 2 Ply Rolls.' }, 400)
+      }
+    }
     for (const mapping of mappingResult.results ?? []) {
       if (!mapping.is_additional) continue
       const source = remoteLines.get(mapping.source_line_id)

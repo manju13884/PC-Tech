@@ -225,8 +225,8 @@ export async function getZohoSalesOrdersByCustomer(
     )
 }
 
-export async function getProductionPlanningCustomerIds(env?: ZohoEnv): Promise<string[]> {
-  const customerIds = new Set<string>()
+export async function getProductionPlanningOrders(env?: ZohoEnv): Promise<SalesOrderSummary[]> {
+  const orders: SalesOrderSummary[] = []
   let page = 1
   let hasMorePage = true
   while (hasMorePage) {
@@ -239,12 +239,16 @@ export async function getProductionPlanningCustomerIds(env?: ZohoEnv): Promise<s
     for (const value of pageOrders) {
       const order = mapSalesOrder(value, '')
       const status = (order?.status ?? '').toLowerCase().replace(/[^a-z]/g, '')
-      if (order?.customer_id && ['open', 'confirmed', 'partiallyinvoiced', 'overdue'].includes(status)) customerIds.add(order.customer_id)
+      if (order?.customer_id && ['open', 'confirmed', 'partiallyinvoiced', 'overdue'].includes(status)) orders.push(order)
     }
     hasMorePage = response.page_context?.has_more_page ?? pageOrders.length === SALES_ORDERS_PER_PAGE
     page += 1
   }
-  return [...customerIds]
+  return orders
+}
+
+export async function getProductionPlanningCustomerIds(env?: ZohoEnv): Promise<string[]> {
+  return [...new Set((await getProductionPlanningOrders(env)).map((order) => order.customer_id!))]
 }
 
 function getListedSalesOrderFinancials(order: ZohoSalesOrder): {

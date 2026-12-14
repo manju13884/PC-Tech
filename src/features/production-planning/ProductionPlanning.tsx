@@ -15,7 +15,6 @@ import {
   type Customer,
 } from '../../customerService'
 import {
-  getSalesOrdersByCustomer,
   type SalesOrder,
 } from '../../salesOrderService'
 import { calculateTwoPlyQuantity } from './productionPlanningCalculations'
@@ -26,10 +25,6 @@ import { isTwoPlyRoll, twoPlyRollLayers } from './twoPlyRollComposition'
 import '../product-specifications/product-specifications.css'
 import './production-planning.css'
 
-interface SelectedOrder extends SalesOrder {
-  customerId: string
-  customerName: string
-}
 interface PlanLine {
   customerId: string
   customerName: string
@@ -109,13 +104,17 @@ const isProductionSalesOrder = (order: SalesOrder) => {
   const status = (order.status ?? '').toLowerCase().replace(/[^a-z]/g, '')
   return status === 'open' || status === 'confirmed' || status === 'partiallyinvoiced' || status === 'overdue'
 }
-const request = async <T,>(url: string, body: unknown): Promise<T> => {
+const request = async <T,>(url: string, body: unknown, signal?: AbortSignal): Promise<T> => {
   const response = await fetch(url, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
+  if (response.status === 503) {
+    throw new Error('Production Planning is temporarily unavailable. Please retry.')
+  }
   const text = await response.text()
   let data: { error?: string } & Partial<T>
   try {
@@ -134,6 +133,21 @@ const request = async <T,>(url: string, body: unknown): Promise<T> => {
       data.error || `Production Planning request failed (${response.status}).`,
     )
   return data as T
+}
+
+async function prepareOrders(salesOrderIds: string[], signal: AbortSignal): Promise<{ lines: PlanLine[] }> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request<{ lines: PlanLine[] }>('/api/production-planning/prepare', { salesOrderIds }, signal)
+    } catch (error) {
+      if (signal.aborted || attempt >= 2 || !(error instanceof Error) || error.message !== 'Production Planning is temporarily unavailable. Please retry.') throw error
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, 1000 * (attempt + 1))
+        const cancel = () => { window.clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')) }
+        signal.addEventListener('abort', cancel, { once: true })
+      })
+    }
+  }
 }
 
 const PlanningGridHeader = () => (
@@ -181,8 +195,8 @@ export default function ProductionPlanning() {
     [customerId, setCustomerId] = useState('')
   const [orders, setOrders] = useState<SalesOrder[]>([]),
     [orderId, setOrderId] = useState('')
-  const [selected, setSelected] = useState<SelectedOrder[]>([]),
-    [lines, setLines] = useState<PlanLine[]>([])
+  const [showMissingSpecifications, setShowMissingSpecifications] = useState(false)
+  const [lines, setLines] = useState<PlanLine[]>([])
   const [step, setStep] = useState<'select' | 'plan' | 'done'>('select'),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false)
@@ -191,71 +205,35 @@ export default function ProductionPlanning() {
   const [viewingSpecification, setViewingSpecification] = useState<PlanLine | null>(null)
   useEffect(() => {
     let active = true
-    void Promise.all([
-      getCustomers(),
-      fetch('/api/production-planning/customers', { cache: 'no-store' }).then(async (response) => {
-        if (!response.ok) throw new Error('Unable to load eligible customers.')
-        const ids: unknown = await response.json()
-        if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) throw new Error('Invalid eligible customer response.')
-        return new Set<string>(ids)
-      }),
-    ]).then(([values, eligibleIds]) => {
-      if (active) {
-        setCustomers(values.filter((customer) => eligibleIds.has(customer.customer_id)))
-        setError(getCustomersError() ?? '')
-      }
-    }).catch((e) => {
-      if (active) setError(e instanceof Error ? e.message : 'Unable to load customers.')
-    }).finally(() => { if (active) setLoading(false) })
-    return () => {
-      active = false
-    }
-  }, [])
-  useEffect(() => {
-    let active = true
-    setOrders([])
-    setOrderId('')
-    if (!customerId)
-      return () => {
-        active = false
-      }
-    setLoading(true)
-    void getSalesOrdersByCustomer(customerId)
-      .then((v) => {
-        if (active) setOrders(v.filter(isProductionSalesOrder).sort((a, b) => b.salesorder_number.localeCompare(a.salesorder_number, undefined, { numeric: true, sensitivity: 'base' })))
-      })
-      .catch((e) => {
-        if (active)
-          setError(
-            e instanceof Error ? e.message : 'Unable to load Sales Orders.',
-          )
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [customerId])
-  const customer = customers.find((v) => v.customer_id === customerId)
-  const add = async () => {
-    const order = orders.find((v) => v.salesorder_id === orderId)
-    if (
-      order &&
-      customer &&
-      !selected.some((v) => v.salesorder_id === orderId)
-    ) {
-      const nextSelected = [...selected, { ...order, customerId, customerName: customer.customer_name }]
-      setBusy(true)
-      setError('')
+    const controller = new AbortController()
+    async function load() {
       try {
-        const data = await request<{ lines: PlanLine[] }>('/api/production-planning/prepare', {
-          salesOrderIds: nextSelected.map((value) => value.salesorder_id),
-        })
-        setSelected(nextSelected)
-        setLines((current) => data.lines.map((value) => {
-          const previous = current.find((line) => line.salesOrderId === value.salesOrderId && line.lineItemId === value.lineItemId)
-          return initializeProductionMachine({
+        const [values, response] = await Promise.all([
+          getCustomers(),
+          fetch('/api/production-planning/customers?orders=true', { cache: 'no-store', signal: controller.signal }),
+        ])
+        if (!response.ok) throw new Error('Unable to load eligible Sales Orders.')
+        const result: unknown = await response.json()
+        if (!Array.isArray(result)) throw new Error('Invalid Sales Order response.')
+        const eligible = (result as (SalesOrder & { customer_id?: string; customer_name?: string })[])
+          .filter((order) => order.customer_id && isProductionSalesOrder(order))
+          .sort((a, b) => b.salesorder_number.localeCompare(a.salesorder_number, undefined, { numeric: true, sensitivity: 'base' }))
+        if (!active) return
+        setOrders(eligible)
+        const ids = new Set(eligible.map((order) => order.customer_id))
+        setCustomers(values.filter((customer) => ids.has(customer.customer_id)))
+        setError(getCustomersError() ?? '')
+        // Two workers prepare small batches concurrently while limiting upstream requests.
+        let nextOffset = 0
+        const orderPosition = new Map(eligible.map((order, index) => [order.salesorder_id, index]))
+        async function prepareBatches() {
+          while (active && nextOffset < eligible.length) {
+          const offset = nextOffset
+          nextOffset += 10
+          const batch = eligible.slice(offset, offset + 10)
+          const data = await prepareOrders(batch.map((order) => order.salesorder_id), controller.signal)
+          if (!active) return
+          setLines((current) => [...current, ...data.lines.map((value) => initializeProductionMachine({
             ...value,
             productionDate: value.productionDate || todayIso(),
             topSheetQuantity: value.productionQuantity,
@@ -264,25 +242,28 @@ export default function ProductionPlanning() {
             ups: parseProductionUps(value.ups) ?? 1,
             deckleSize: value.deckleSize ?? preloadedDeckleSize(value),
             cutLengthCm: value.restoredMachineSettings ? value.cutLengthCm : value.cutLengthCm != null && Number.isFinite(value.cutLengthCm) && value.cutLengthCm > 0 ? value.cutLengthCm : calculatedCutLengthCm(value.lengthMm, value.widthMm),
-            included: value.productionStatus === 'READY',
-          }, previous)
-        }))
-        setOrderId('')
+            included: false,
+          }))].sort((a, b) => (orderPosition.get(a.salesOrderId) ?? 0) - (orderPosition.get(b.salesOrderId) ?? 0)))
+          }
+        }
+        await Promise.all([prepareBatches(), prepareBatches()])
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'Unable to add the Sales Order.')
+        if (active) {
+          controller.abort()
+          setError(reason instanceof Error ? reason.message : 'Unable to load Sales Orders.')
+        }
       } finally {
-        setBusy(false)
+        if (active) setLoading(false)
       }
     }
-  }
-  const removeLine = (line: PlanLine) => {
-    setLines((current) => {
-      const remaining = current.filter((value) => value.salesOrderId !== line.salesOrderId || value.lineItemId !== line.lineItemId)
-      const remainingOrderIds = new Set(remaining.map((value) => value.salesOrderId))
-      setSelected((orders) => orders.filter((order) => remainingOrderIds.has(order.salesorder_id)))
-      return remaining
-    })
-  }
+    const timer = window.setTimeout(() => void load(), 0)
+    return () => { active = false; window.clearTimeout(timer); controller.abort() }
+  }, [])
+  const visibleLines = lines.filter((line) =>
+    (!customerId || line.customerId === customerId) &&
+    (!orderId || line.salesOrderId === orderId) &&
+    (showMissingSpecifications || line.productionStatus !== 'SPECIFICATION_MISSING'),
+  )
   const included = lines.filter(
       (v) => v.included && v.productionStatus === 'READY',
     ),
@@ -298,8 +279,9 @@ export default function ProductionPlanning() {
         (v.twoPlyQuantity ?? -1) < 0 ||
         !Number.isFinite(Number(v.deckleSize)) ||
         Number(v.deckleSize) <= 0 ||
-        !Number.isFinite(v.cutLengthCm) ||
-        (v.cutLengthCm ?? 0) <= 0 ||
+        (v.cutLengthCm == null
+          ? !isTwoPlyRoll(v.itemName, v.itemDescription, v.productType)
+          : !Number.isFinite(v.cutLengthCm) || v.cutLengthCm <= 0) ||
         !v.productionDate ||
         v.productionDate < todayIso() ||
         !v.deliveryDate,
@@ -351,7 +333,7 @@ export default function ProductionPlanning() {
     const fluteRun = v.fluteRun || '\u2014'
     const cell = (layer: PaperLayer | undefined, key: 'gsm' | 'bf_rct') => layer?.[key] || '—'
     return <tr key={`${v.salesOrderId}-${v.lineItemId}`} className={v.productionStatus === 'SPECIFICATION_MISSING' ? 'is-missing' : ''}>
-      <td><span className="production-row-index">{index + 1}<button type="button" className="production-row-remove" aria-label={`Remove ${v.salesOrderNumber} ${v.itemName}`} title="Remove row" onClick={() => removeLine(v)}><X size={12} /></button></span></td><td className="production-text-cell" title={v.salesOrderNumber}>{v.salesOrderNumber}</td><td title={v.specificationCode || 'Specification Missing'}>{v.specificationCode ? <button type="button" className="production-spec-link" onClick={() => setViewingSpecification(v)}>{v.specificationCode}</button> : <span className="production-spec-missing">Specification Missing</span>}</td><td className="production-text-cell" title={v.customerName}>{v.customerName}</td>
+      <td><span className="production-row-index">{index + 1}<input type="checkbox" aria-label={`Select ${v.salesOrderNumber} ${v.itemName}`} checked={v.included} disabled={v.productionStatus !== 'READY'} onChange={(e) => setLines((all) => all.map((line) => line.salesOrderId === v.salesOrderId && line.lineItemId === v.lineItemId ? { ...line, included: e.target.checked } : line))} /></span></td><td className="production-text-cell" title={v.salesOrderNumber}>{v.salesOrderNumber}</td><td title={v.specificationCode || 'Specification Missing'}>{v.specificationCode ? <button type="button" className="production-spec-link" onClick={() => setViewingSpecification(v)}>{v.specificationCode}</button> : <span className="production-spec-missing">Specification Missing</span>}</td><td className="production-text-cell" title={v.customerName}>{v.customerName}</td>
       <td><label className="production-date-control" title="Select Production Date"><span>{formatPlanDate(v.productionDate || todayIso())}</span><input className="production-date" aria-label="Production Date" type="date" min={todayIso()} value={v.productionDate || todayIso()} onClick={(e) => e.currentTarget.showPicker?.()} onChange={(e) => setLines((all) => all.map((x) => ({ ...x, productionDate: e.target.value })))} /></label></td>
       <td><label className="production-date-control" title="Select Delivery Date"><span>{v.deliveryDate ? formatPlanDate(v.deliveryDate) : 'Select date'}</span><input className="production-date" aria-label="Delivery Date" type="date" value={v.deliveryDate || ''} onClick={(e) => e.currentTarget.showPicker?.()} onChange={(e) => setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? { ...x, deliveryDate: e.target.value } : x))} /></label></td>
       <td><input aria-label="Box Qty" title={`Maximum available quantity: ${v.balanceQuantity}`} className="production-quantity" type="number" min="0.001" max={v.balanceQuantity} step="any" value={v.productionQuantity} disabled={!v.included} onChange={(e) => { const productionQuantity = Number(e.target.value); setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? { ...x, productionQuantity, twoPlyQuantity: calculateTwoPlyQuantity(productionQuantity, x.ply) } : x)) }} /></td>
@@ -359,7 +341,7 @@ export default function ProductionPlanning() {
       <td><input aria-label="2 Ply Qty" className="production-quantity" type="number" min="0" step="any" required value={v.twoPlyQuantity ?? ''} disabled={!v.included} onChange={(e) => { const twoPlyQuantity = e.target.value === '' ? null : Number(e.target.value); setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? { ...x, twoPlyQuantity } : x)) }} /></td>
       <td className="production-description" title={v.itemDescription}>{v.itemDescription || v.itemName}</td>
       <td className="numeric">{numberText(v.lengthMm)}</td><td className="numeric">{numberText(v.widthMm)}</td><td className="numeric">{numberText(v.heightMm)}</td>
-      <td>{v.productType || '—'}</td><td>{v.ply ? `${v.ply} Ply` : '—'}</td><td>{fluteRun}</td><td className="machine-ups-cell"><input aria-label="Ups" className="production-quantity production-ups" type="number" min="1" step="1" required value={v.ups ?? ''} disabled={!v.included} aria-invalid={v.included && parseProductionUps(v.ups) == null} title="Ups must be a positive whole number" onChange={(e) => { const ups = e.target.value === '' ? null : Number(e.target.value); setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? updateProductionUps(x, ups) : x)) }} /></td><td className="machine-deckle-cell"><input aria-label="Deckle Size" title="Deckle Size in CM" className="production-quantity" required type="text" value={v.deckleSize ?? preloadedDeckleSize(v)} disabled={!v.included} onBlur={() => setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId && !isCalculated && !x.deckleSize.trim() ? { ...x, deckleSize: calculatedDeckleSize(x) } : x))} onChange={(e) => { const deckleSize = e.target.value; setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? { ...x, deckleSize } : x)) }} /></td><td className="machine-cut-length-cell"><input aria-label="Cut Length in CM" title="Cut Length in CM" className="production-quantity" type="number" min="0.001" step="any" required value={v.cutLengthCm ?? ''} disabled={!v.included} onBlur={() => setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId && !isCalculated && x.cutLengthCm == null ? { ...x, cutLengthCm: calculatedCutLengthCm(x.lengthMm, x.widthMm) } : x))} onChange={(e) => { const cutLengthCm = e.target.value === '' ? null : Number(e.target.value); setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? { ...x, cutLengthCm } : x)) }} /></td>
+      <td>{v.productType || '—'}</td><td>{v.ply ? `${v.ply} Ply` : '—'}</td><td>{fluteRun}</td><td className="machine-ups-cell"><input aria-label="Ups" className="production-quantity production-ups" type="number" min="1" step="1" required value={v.ups ?? ''} disabled={!v.included} aria-invalid={v.included && parseProductionUps(v.ups) == null} title="Ups must be a positive whole number" onChange={(e) => { const ups = e.target.value === '' ? null : Number(e.target.value); setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? updateProductionUps(x, ups) : x)) }} /></td><td className="machine-deckle-cell"><input aria-label="Deckle Size" title="Deckle Size in CM" className="production-quantity" required type="text" value={v.deckleSize ?? preloadedDeckleSize(v)} disabled={!v.included} onBlur={() => setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId && !isCalculated && !x.deckleSize.trim() ? { ...x, deckleSize: calculatedDeckleSize(x) } : x))} onChange={(e) => { const deckleSize = e.target.value; setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? { ...x, deckleSize } : x)) }} /></td><td className="machine-cut-length-cell"><input aria-label="Cut Length in CM" title={twoPlyRoll ? "Cut Length in CM (optional for 2 Ply Rolls)" : "Cut Length in CM"} className="production-quantity" type="number" min="0.001" step="any" required={!twoPlyRoll} value={v.cutLengthCm ?? ''} disabled={!v.included} onBlur={() => setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId && !isCalculated && x.cutLengthCm == null ? { ...x, cutLengthCm: calculatedCutLengthCm(x.lengthMm, x.widthMm) } : x))} onChange={(e) => { const cutLengthCm = e.target.value === '' ? null : Number(e.target.value); setLines((all) => all.map((x) => x.salesOrderId === v.salesOrderId && x.lineItemId === v.lineItemId ? { ...x, cutLengthCm } : x)) }} /></td>
       {twoPlyRoll ? <td colSpan={12} className="two-ply-roll-composition"><div>
         <span><b>Top GSM</b>{formatLayerGsm(top)}</span><span><b>Top BF</b>{cell(top, 'bf_rct')}</span>
         <span><b>Flute GSM</b>{formatLayerGsm(bFlute)}</span><span><b>Flute BF</b>{cell(bFlute, 'bf_rct')}</span>
@@ -378,10 +360,9 @@ export default function ProductionPlanning() {
           <strong>Production Planning</strong>
           <span>
             {step === 'select'
-              ? `${selected.length} Sales Orders selected`
+              ? `${included.length} production lines selected`
               : `${included.length} production lines`}
           </span>
-      {step === 'select' && <p className="production-planning-filter-note">Only customers with Open, Confirmed, Partially Invoiced, or Overdue sales orders are shown. The Sales Order list includes only orders with these statuses.</p>}
         </div>
       </div>
       {error && (
@@ -398,10 +379,9 @@ export default function ProductionPlanning() {
               <span>Customer</span>
               <select
                 value={customerId}
-                disabled={loading}
-                onChange={(e) => setCustomerId(e.target.value)}
+                onChange={(e) => { setCustomerId(e.target.value); setOrderId('') }}
               >
-                <option value="">Select customer</option>
+                <option value="">All customers</option>
                 {customers.map((v) => (
                   <option key={v.customer_id} value={v.customer_id}>
                     {customerDisplayName(v)}
@@ -413,28 +393,19 @@ export default function ProductionPlanning() {
               <span>Sales Order</span>
               <select
                 value={orderId}
-                disabled={!customerId || loading}
+                disabled={!orders.length}
                 onChange={(e) => setOrderId(e.target.value)}
               >
-                <option value="">Select Sales Order</option>
-                {orders
-                  .filter(
-                    (v) =>
-                      !selected.some(
-                        (s) => s.salesorder_id === v.salesorder_id,
-                      ),
-                  )
-                  .map((v) => (
-                    <option key={v.salesorder_id} value={v.salesorder_id}>
-                      {v.salesorder_number}
-                    </option>
-                  ))}
+                <option value="">All Sales Orders</option>
+                {orders.filter((order) => !customerId || order.customer_id === customerId).map((order) => (
+                  <option key={order.salesorder_id} value={order.salesorder_id}>{order.salesorder_number}</option>
+                ))}
               </select>
             </label>
-            <button type="button" disabled={!orderId || busy} onClick={() => void add()}>
-              <Factory size={14} />
-              Take for Production
-            </button>
+            <label className="production-missing-filter">
+              <input type="checkbox" checked={showMissingSpecifications} onChange={(e) => setShowMissingSpecifications(e.target.checked)} />
+              <span>Show Specification Missing sales orders</span>
+            </label>
           </section>
           <section className="product-spec-panel production-selection-panel">
             <header>
@@ -443,7 +414,7 @@ export default function ProductionPlanning() {
                   <Factory size={16} />
                   Sales Orders for Production
                 </h3>
-                <p>Add orders from one or more customers.</p>
+                <p>Only customers with Open, Confirmed, Partially Invoiced, or Overdue sales orders are shown. The Sales Order list includes only orders with these statuses.</p>
               </div>
             </header>
             <div className="production-order-table-wrap production-lines-scroll">
@@ -451,11 +422,11 @@ export default function ProductionPlanning() {
                 <PlanningGridColumns />
                 <PlanningGridHeader />
                 <tbody>
-                  {lines.map(renderPlanningRow)}
-                  {!lines.length && (
+                  {visibleLines.map(renderPlanningRow)}
+                  {!loading && !visibleLines.length && (
                     <tr>
                       <td colSpan={31} className="production-planning-empty">
-                        No Sales Orders selected.
+                        No eligible Sales Orders found.
                       </td>
                     </tr>
                   )}
@@ -464,7 +435,7 @@ export default function ProductionPlanning() {
             </div>
             <footer>
               <div className="production-selection-meta">
-                <span>{selected.length} selected</span>
+                <span>{loading ? 'Loading Sales Orders?' : `${included.length} lines selected`}</span>
                 <span className="production-required-note"><b>*</b> Mandatory to push</span>
               </div>
               <button
@@ -616,9 +587,7 @@ export default function ProductionPlanning() {
           <h3>{message}</h3>
           <button
             onClick={() => {
-              setSelected([])
-              setLines([])
-              setStep('select')
+              window.location.reload()
             }}
           >
             Plan Another Order

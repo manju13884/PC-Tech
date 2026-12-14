@@ -24,6 +24,10 @@ export async function onRequestGet(context: Context): Promise<Response> {
      WHERE role_id = ? AND menu_key IN ('material-inventory', 'stock-adjustment') AND (can_full = 1 OR can_view = 1) LIMIT 1`,
   ).bind(user.roleId).first())
   if (!permission) return response({ error: 'Inventory view access is required.' }, 403)
+  if (new URL(context.request.url).searchParams.get('type') === 'boards') {
+    const boards = await context.env.DB.prepare(`SELECT id, vendor_name, purchase_order_number, item_name, ply, length_mm, width_mm, quantity, quantity_unit, status, created_at FROM inventory_board_receipts ORDER BY id DESC`).all()
+    return response({ records: boards.results ?? [] })
+  }
   const records = await context.env.DB.prepare(
     `SELECT stock.id, stock.material_no, stock.material_type, stock.paper_type, stock.vendor_name, stock.purchase_order_number,
       stock.item_name, stock.item_description, stock.reel_size_cm, stock.color, stock.gsm, stock.bf, stock.reel_number,
@@ -51,6 +55,25 @@ export async function onRequestPost(context: Context): Promise<Response> {
   const vendorId = value('vendor_id')
   const purchaseOrderId = value('purchase_order_id')
   const lineItemId = value('purchase_order_line_item_id')
+  if (value('material_type') === 'Boards') {
+    const ply = number('ply'), length = number('length_mm'), width = number('width_mm'), quantity = number('quantity')
+    if (!vendorId || !purchaseOrderId || !lineItemId || ![3, 5, 7].includes(ply) || !Number.isFinite(length) || length <= 0 || !Number.isFinite(width) || width <= 0 || !Number.isInteger(quantity) || quantity <= 0) {
+      return response({ error: 'Select the vendor, PO and item, and enter a valid ply, dimensions and whole number of boards.' }, 400)
+    }
+    try {
+      const [vendors, orders, items] = await Promise.all([getZohoInventoryVendors(context.env), getZohoInventoryPurchaseOrders(vendorId, context.env), getZohoInventoryPurchaseOrderItems(purchaseOrderId, context.env)])
+      const vendor = vendors.find((entry) => entry.vendor_id === vendorId)
+      const order = orders.find((entry) => entry.purchase_order_id === purchaseOrderId)
+      const item = items.find((entry) => entry.line_item_id === lineItemId)
+      if (!vendor || !order || !item) return response({ error: 'The selected Vendor, PO, or PO item is no longer available in Zoho Books.' }, 409)
+      const saved = await context.env.DB.prepare(`INSERT INTO inventory_board_receipts (vendor_id, vendor_name, purchase_order_id, purchase_order_number, purchase_order_line_item_id, zoho_item_id, item_name, item_description, po_quantity, po_unit, ply, length_mm, width_mm, quantity, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(vendor.vendor_id, vendor.vendor_name, order.purchase_order_id, order.purchase_order_number, item.line_item_id, item.item_id || null, item.name, item.description || null, item.quantity, item.unit || null, ply, length, width, quantity, user.id).run()
+      const id = Number(saved.meta.last_row_id)
+      return response({ success: true, record: { id, material_no: `PCB-${String(id).padStart(4, '0')}` } }, 201)
+    } catch (error) {
+      console.error('[board-receipts] Unable to save receipt', error)
+      return response({ error: 'Unable to save board receipt.' }, 502)
+    }
+  }
   const required = ['material_type', 'paper_type', 'color', 'reel_number'] as const
   if (required.some((key) => !value(key)) || !vendorId || !purchaseOrderId || !lineItemId) {
     return response({ error: 'Complete all required Material Inventory fields.' }, 400)

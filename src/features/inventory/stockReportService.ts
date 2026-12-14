@@ -8,6 +8,7 @@ export interface StockReportRow {
   closing_stock: number; uom: string; last_transaction_date: string; received_date: string
   reel_status: 'Available' | 'Reserved' | 'Consumed'; reserved_for_job: string | null; can_delete: number
   can_edit: number; edit_pending: number; reel_weight_kg: number; material_status: 'Available' | 'Hold' | 'Consumed'
+  ply: number | null; board_length_mm: number | null; board_width_mm: number | null
 }
 export interface MaterialEditRequest {
   id:number; inventory_stock_id:number; status:'PENDING_APPROVAL'|'APPROVED'|'REJECTED'; old_values:string

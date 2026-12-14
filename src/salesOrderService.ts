@@ -1,6 +1,8 @@
 export interface SalesOrder {
   salesorder_id: string
   salesorder_number: string
+  customer_id?: string
+  customer_name?: string
   status?: string
   order_status?: string
 }

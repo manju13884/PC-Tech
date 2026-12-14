@@ -91,7 +91,7 @@ export default function StockReport({ username, userRole = "" }: { username: str
     setError("");
     try {
       setTransactions(await loadStockTransactions(row.id, filters.as_on_date));
-      setTransactionTitle(`${row.material_no} | ${row.reel_number}`);
+      setTransactionTitle([row.material_no, row.reel_number].filter(Boolean).join(" | "));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to load transactions.");
     } finally {
@@ -144,6 +144,9 @@ export default function StockReport({ username, userRole = "" }: { username: str
         "BF",
         "Reel Size",
         "Color",
+        "Board Ply",
+        "Board Length (mm)",
+        "Board Width (mm)",
         "Received Qty",
         "Issued Qty",
         "Closing Stock",
@@ -165,10 +168,13 @@ export default function StockReport({ username, userRole = "" }: { username: str
         v.reel_status,
         v.reserved_for_job || "-",
         v.paper_type,
-        v.gsm,
+        v.gsm ?? "",
         v.bf ?? "",
-        v.reel_size_cm,
+        v.reel_size_cm ?? "",
         v.color,
+        v.ply ?? "",
+        v.board_length_mm ?? "",
+        v.board_width_mm ?? "",
         v.received_qty,
         v.issued_qty,
         v.closing_stock,
@@ -182,7 +188,7 @@ export default function StockReport({ username, userRole = "" }: { username: str
         v.adjustment_decrease,
         date(v.last_transaction_date),
       ]);
-      const numeric = new Set([0, 7, 8, 9, 11, 12, 13, 18, 19, 20, 21]);
+      const numeric = new Set([0, 7, 8, 9, 11, 12, 13, 14, 15, 16, 21, 22, 23, 24]);
       const rowXml = rows
         .map(
           (row) =>
@@ -246,6 +252,7 @@ export default function StockReport({ username, userRole = "" }: { username: str
           >
             <option value="">All</option>
             <option>Paper</option>
+            <option>Boards</option>
           </select>
         </label>
         <label>
@@ -358,13 +365,13 @@ export default function StockReport({ username, userRole = "" }: { username: str
           </article>
         ))}
         <article>
-          <span>In Stock (No. of Reels)</span>
+          <span>In Stock (Records)</span>
           <strong>
             {report.totals.reduce((a, v) => a + Number(v.in_stock), 0)}
           </strong>
         </article>
         <article>
-          <span>Zero Stock (No. of Reels)</span>
+          <span>Zero Stock (Records)</span>
           <strong>
             {report.totals.reduce((a, v) => a + Number(v.zero_stock), 0)}
           </strong>
@@ -391,6 +398,9 @@ export default function StockReport({ username, userRole = "" }: { username: str
                   "BF",
                   "Reel Size",
                   "Color",
+                  "Board Ply",
+                  "Board Length (mm)",
+                  "Board Width (mm)",
                   "Received Qty",
                   "Issued Qty",
                   "Closing Stock",
@@ -417,7 +427,7 @@ export default function StockReport({ username, userRole = "" }: { username: str
                 >
                   <td>{(report.page - 1) * report.pageSize + i + 1}</td>
                   <td>{v.material_type}</td>
-                  <td>{v.material_no}</td>
+                  <td>{v.material_no}{v.material_type === "Boards" && <small>{v.item_name}</small>}</td>
                   <td>{v.reel_number}</td>
                   <td>
                     <span
@@ -432,6 +442,9 @@ export default function StockReport({ username, userRole = "" }: { username: str
                   <td>{v.bf ?? "-"}</td>
                   <td>{v.reel_size_cm ?? "-"}</td>
                   <td>{v.color || "-"}</td>
+                  <td>{v.ply ?? "-"}</td>
+                  <td>{v.board_length_mm ?? "-"}</td>
+                  <td>{v.board_width_mm ?? "-"}</td>
                   <td>{n(v.received_qty)}</td>
                   <td>{n(v.issued_qty)}</td>
                   <td>{n(v.closing_stock)}</td>
@@ -471,7 +484,7 @@ export default function StockReport({ username, userRole = "" }: { username: str
               ))}
               {!report.rows.length && (
                 <tr>
-                  <td className="empty" colSpan={24}>
+                  <td className="empty" colSpan={27}>
                     No stock records match the selected filters.
                   </td>
                 </tr>

@@ -11,6 +11,7 @@ async function fixture() {
     plugins: [{ name: 'test-services', setup(builder) {
       builder.onLoad({ filter: /authenticatedUser\.ts$/ }, () => ({ contents: `export async function getAuthenticatedUser() { return { id: 1, roleId: 1, roleName: 'SUPERADMIN', fullName: 'Test', email: 'test@example.com' } }` }))
       builder.onLoad({ filter: /salesOrderCache\.ts$/ }, () => ({ contents: `export async function cachedSalesOrder(env, id, load) { return load() }` }))
+      builder.onLoad({ filter: /productionPlanningItems\.ts$/ }, () => ({ contents: `export async function readProductionPlanningItems() { return new Set(['item1']) }` }))
       builder.onLoad({ filter: /salesOrders\.ts$/ }, () => ({ contents: `export async function getZohoSalesOrderById() { return { salesorder_id: 'so1', salesorder_number: 'SO-1', customer_id: 'c1', customer_name: 'Customer', status: 'open', line_items: [{ line_item_id: 'line1', item_id: 'item1', name: 'Box', description: 'Box', quantity: 1000, quantity_invoiced: 0, unit: 'pcs' }] } }` }))
     } }],
   })
@@ -51,6 +52,17 @@ async function fixture() {
   const prepare = () => api.prepare.onRequestPost(context('/api/production-planning/prepare', 'POST', { salesOrderIds: ['so1'] }))
   return { sqlite, input, plan, read, unplan, prepare }
 }
+
+test('2 ply rolls may be planned without cut length, while boxes require it', async () => {
+  const f = await fixture()
+  try {
+    const missing = { ...f.input, cutLengthCm: null } as unknown as typeof f.input
+    assert.equal((await f.plan(missing)).status, 400)
+    f.sqlite.exec("UPDATE product_specification_records SET item_name='2PLY corrugated ROLL'")
+    assert.equal((await f.plan(missing)).status, 201)
+    assert.equal(f.sqlite.prepare('SELECT cut_length_cm FROM production_plan_lines').get()!.cut_length_cm, null)
+  } finally { f.sqlite.close() }
+})
 
 test('new order lines use the latest plan for the same mapped product', async () => {
   const f = await fixture()

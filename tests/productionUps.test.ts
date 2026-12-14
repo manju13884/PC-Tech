@@ -72,6 +72,7 @@ test('Production Plan API rejects invalid Ups and saves the supplied dimensions 
     plugins: [{ name: 'production-test-services', setup(builder) {
       builder.onLoad({ filter: /authenticatedUser\.ts$/ }, () => ({ contents: `export async function getAuthenticatedUser() { return { id: 1, roleId: 1, roleName: 'SUPERADMIN', fullName: 'Test', email: 'test@example.com' } }` }))
       builder.onLoad({ filter: /salesOrderCache\.ts$/ }, () => ({ contents: `export async function cachedSalesOrder(env, id, load) { return load() }` }))
+      builder.onLoad({ filter: /productionPlanningItems\.ts$/ }, () => ({ contents: `export async function readProductionPlanningItems() { return new Set(['item1']) }` }))
       builder.onLoad({ filter: /salesOrders\.ts$/ }, () => ({ contents: `export async function getZohoSalesOrderById() { return { salesorder_id: 'so1', salesorder_number: 'SO-1', status: 'open', line_items: [{ line_item_id: 'line1', item_id: 'item1', name: 'Box', description: 'Box', quantity: 1000, quantity_invoiced: 0, unit: 'pcs' }] } }` }))
     } }],
   })

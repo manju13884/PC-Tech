@@ -1,4 +1,5 @@
-import { getProductionPlanningCustomerIds } from '../../../lib/salesOrders'
+import { getProductionPlanningCustomerIds, getProductionPlanningOrders } from '../../../lib/salesOrders'
+import { cachedProductionPlanningCustomerIds, cachedProductionPlanningOrders } from '../../../lib/salesOrderCache'
 import type { ZohoEnv } from '../../../lib/zoho'
 import { getAuthenticatedUser } from '../../lib/authenticatedUser'
 
@@ -12,7 +13,10 @@ export async function onRequestGet(context: { request: Request; env: ZohoEnv & {
     if (!allowed) return Response.json({ error: 'Production Planning view access is required.' }, { status: 403 })
   }
   try {
-    return Response.json(await getProductionPlanningCustomerIds(context.env), { headers: { 'Cache-Control': 'no-store' } })
+    if (new URL(context.request.url).searchParams.get('orders') === 'true') {
+      return Response.json(await cachedProductionPlanningOrders(context.env, () => getProductionPlanningOrders(context.env)), { headers: { 'Cache-Control': 'no-store' } })
+    }
+    return Response.json(await cachedProductionPlanningCustomerIds(context.env, () => getProductionPlanningCustomerIds(context.env)), { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     console.error('[production-planning-customers] Unable to load eligible customers', error)
     return Response.json({ error: 'Unable to load eligible customers.' }, { status: 502 })
