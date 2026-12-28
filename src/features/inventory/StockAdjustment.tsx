@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Eye, Plus, RotateCcw, Save, Send, X } from 'lucide-react'
 import { formatIstDateTime } from '../../utils/dateTimeFormatting'
+import SearchableDropdown from '../paper-purchase-request/SearchableDropdown'
 import { getMaterialStocks, getStockAdjustments, saveStockAdjustment, type MaterialStock, type StockAdjustmentRecord } from './stockAdjustmentService'
 import './stock-adjustment.css'
 
@@ -106,7 +107,7 @@ export default function StockAdjustment({ userRole = '' }: Props) {
         <label><span>Adjustment No.</span><input readOnly className="readonly" value={form.id ? records.find((v) => v.id === form.id)?.adjustment_number ?? '' : ''} placeholder="Auto-generated on save"/></label>
         <label><span>Adjustment Date *</span><input type="date" required disabled={viewOnly} value={form.adjustmentDate} onChange={(e) => setForm({ ...form, adjustmentDate: e.target.value })}/></label>
         <label><span>Material Type *</span><select disabled={viewOnly} value={form.materialType} onChange={(e) => setForm({ ...form, materialType: e.target.value, stockId: '' })}><option>Paper</option></select></label>
-        <label className="wide"><span>Material / Reel *</span><select disabled={viewOnly} value={form.stockId} onChange={(e) => setForm({ ...form, stockId: e.target.value })}><option value="">Select Material / Reel</option>{stocks.filter((v) => v.material_type === form.materialType).map((v) => <option key={v.id} value={v.id}>{materialLabel(v)}</option>)}</select></label>
+        <div className="wide"><SearchableDropdown label="Material / Reel *" placeholder="Search Material / Reel" disabled={viewOnly} value={form.stockId} options={stocks.filter((v) => v.material_type === form.materialType).map((v) => ({ id: String(v.id), label: materialLabel(v) }))} emptyMessage="No matching material or reel found." onChange={(stockId) => setForm((currentForm) => ({ ...currentForm, stockId }))}/></div>
         <label><span>Location / Warehouse</span><input readOnly className="readonly" value={selectedStock?.location_name || 'Not configured'}/></label>
         <label><span>Current Stock</span><input readOnly className="readonly" value={selectedStock ? number(current) : ''}/></label>
         <label><span>UOM</span><input readOnly className="readonly" value={selectedStock?.uom ?? ''}/></label>

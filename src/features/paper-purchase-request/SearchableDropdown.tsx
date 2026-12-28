@@ -101,6 +101,7 @@ export default function SearchableDropdown({
             type="button"
             className="paper-search-clear"
             aria-label={`Clear ${label}`}
+            disabled={disabled}
             onClick={() => {
               onChange('')
               setQuery('')
