@@ -27,6 +27,7 @@ export interface Lead {
   contact: string
   mobile: string
   email: string
+  additional_contacts: string
   address: string
   city: string
   source: string

@@ -32,6 +32,10 @@ interface Detail {
 }
 const displayMobileNumbers = (value: string) =>
   value.split(',').map((number) => number.trim()).filter(Boolean).join('\n')
+type AdditionalContact = { contact: string; mobile: string; email: string }
+const additionalContacts = (value?: string): AdditionalContact[] => {
+  try { const parsed = JSON.parse(value || '[]'); return Array.isArray(parsed) ? parsed : [] } catch { return [] }
+}
 
 function LeadDateInput({ value, onChange, required = false }: {
   value: string
@@ -552,6 +556,7 @@ export default function LeadManagement() {
                     </div>
                   ))}
                 </dl>
+                {additionalContacts(detail.lead.additional_contacts).length > 0 && <section className="lead-extra-contacts"><h4>Additional contacts</h4>{additionalContacts(detail.lead.additional_contacts).map((contact, index) => <dl className="lead-details" key={index}><div><dt>Contact Person</dt><dd>{contact.contact}</dd></div><div><dt>Mobile Number</dt><dd>{contact.mobile || '—'}</dd></div><div><dt>Email Address</dt><dd>{contact.email || '—'}</dd></div></dl>)}</section>}
                 <div className="lead-actions">{actions(detail.lead)}</div>
                 <section className="lead-followups" aria-labelledby="lead-followups-title">
                   <header className="lead-section-heading">
@@ -641,6 +646,19 @@ export default function LeadManagement() {
                         <span>Email Address <small id="lead-email-help" className="lead-field-hint">Enter multiple email addresses separated by commas.</small></span>
                         <input type="email" multiple value={form.email || ''} maxLength={2000} aria-describedby="lead-email-help" onChange={(e) => change('email', e.target.value)} />
                       </label>
+                      <div className="lead-wide lead-extra-contacts">
+                        <div className="lead-extra-heading"><strong>Additional contacts</strong><button className="lead-primary" type="button" onClick={() => change('additional_contacts', JSON.stringify([...additionalContacts(form.additional_contacts), { contact: '', mobile: '', email: '' }]))}><Plus size={12}/> Add contact</button></div>
+                        {additionalContacts(form.additional_contacts).map((contact, index) => {
+                          const updateContact = (key: keyof AdditionalContact, value: string) => change('additional_contacts', JSON.stringify(additionalContacts(form.additional_contacts).map((item, i) => i === index ? { ...item, [key]: value } : item)))
+                          return <div className="lead-extra-row" key={index}>
+                            <label>Contact Person *<input required maxLength={2000} value={contact.contact} onChange={(e) => updateContact('contact', e.target.value)}/></label>
+                            <label>Mobile Number<input maxLength={2000} value={contact.mobile} onChange={(e) => updateContact('mobile', e.target.value)}/></label>
+                            <label>Email Address<input type="email" multiple maxLength={2000} value={contact.email} onChange={(e) => updateContact('email', e.target.value)}/></label>
+                            <button type="button" aria-label={`Remove contact ${index + 1}`} onClick={() => change('additional_contacts', JSON.stringify(additionalContacts(form.additional_contacts).filter((_, i) => i !== index)))}><X size={14}/></button>
+                          </div>
+                        })}
+                        <small>Each contact needs a mobile number or email address. Separate multiple values with commas.</small>
+                      </div>
                       {field('city', 'Location / City', true)}
                       <label className="lead-wide">
                         Address

@@ -84,9 +84,9 @@ export async function onRequest({ request, env }: Context): Promise<Response> {
       const search = (params.get('search') || '').trim().slice(0, 200)
       if (search) {
         where.push(
-          '(l.company LIKE ? OR l.contact LIKE ? OR l.mobile LIKE ? OR l.lead_number LIKE ?)',
+          '(l.company LIKE ? OR l.contact LIKE ? OR l.mobile LIKE ? OR l.email LIKE ? OR l.additional_contacts LIKE ? OR l.lead_number LIKE ?)',
         )
-        values.push(...Array(4).fill(`%${search}%`))
+        values.push(...Array(6).fill(`%${search}%`))
       }
       if (params.get('status')) {
         where.push('l.status=?')

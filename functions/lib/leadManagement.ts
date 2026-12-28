@@ -46,6 +46,19 @@ export function leadFields(body: Record<string, unknown>) {
     fields.email = emails.join(', ')
   }
   if (!leadSources.some((v) => v === fields.source)) throw new Error('Select a valid lead source.')
+  if (body.additional_contacts !== undefined) {
+    let contacts: unknown
+    try { contacts = typeof body.additional_contacts === 'string' ? JSON.parse(body.additional_contacts) : body.additional_contacts } catch { throw new Error('Invalid additional contacts.') }
+    if (!Array.isArray(contacts) || contacts.length > 50) throw new Error('Enter no more than 50 additional contacts.')
+    fields.additional_contacts = JSON.stringify(contacts.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('Invalid additional contact.')
+      const contact = Object.fromEntries(['contact', 'mobile', 'email'].map((key) => [key, String(entry[key] ?? '').trim()]))
+      if (Object.values(contact).some((value) => value.length > 2000)) throw new Error('Contact fields cannot exceed 2,000 characters.')
+      if (!contact.contact || (!contact.mobile && !contact.email)) throw new Error('Enter a name and a mobile number or email address for each additional contact.')
+      if (contact.email && contact.email.split(',').some((email) => !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email.trim()))) throw new Error('Enter valid email addresses separated by commas.')
+      return contact
+    }))
+  }
   return fields
 }
 export function validLeadDate(value: unknown, required = false) {

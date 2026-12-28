@@ -30,6 +30,7 @@ async function fixture(grant = true) {
   sqlite.exec(readFileSync('migrations/0066_add_lead_hold_and_not_qualified.sql', 'utf8'))
   sqlite.exec(readFileSync('migrations/0067_add_lead_history_change_details.sql', 'utf8'))
   sqlite.exec(readFileSync('migrations/0069_add_lead_onboarded_status.sql', 'utf8'))
+  sqlite.exec(readFileSync('migrations/0072_add_lead_additional_contacts.sql', 'utf8'))
   const ids = {},
     tokens = {}
   for (const [name, role] of [
@@ -156,6 +157,19 @@ async function fixture(grant = true) {
     },
   }
 }
+
+test('additional contacts are saved, editable, searchable and validated', async () => {
+  const f = await fixture()
+  const contacts = [{ contact: 'Priya', mobile: '12345', email: 'priya@example.com' }]
+  assert.equal((await f.request('root', '', f.create('Multiple contacts', f.ids.a, { additional_contacts: JSON.stringify(contacts) }))).status, 200)
+  const original = f.lead('Multiple contacts')
+  assert.deepEqual(JSON.parse(original.additional_contacts), contacts)
+  assert.equal((await f.request('root', '?search=priya%40example.com')).total, 1)
+  const updated = [{ contact: 'Priya Sharma', mobile: '', email: 'priya@example.com' }]
+  assert.equal((await f.request('root', '', { ...f.create('Multiple contacts'), action: 'edit', id: original.id, version: original.version, additional_contacts: JSON.stringify(updated) })).status, 200)
+  assert.deepEqual(JSON.parse(f.lead('Multiple contacts').additional_contacts), updated)
+  assert.equal((await f.request('root', '', f.create('Invalid contact', f.ids.a, { mobile: '999', additional_contacts: JSON.stringify([{ contact: 'No details', mobile: '', email: '' }]) }))).status, 400)
+})
 
 test('dashboard summary respects authentication, permissions and assigned lead scope without returning lead records', async () => {
   const f = await fixture()

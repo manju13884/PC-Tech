@@ -686,3 +686,4 @@
 }
 
 .lead-status-onboarded { background: #ecfdf5; color: #047857; }
+.lead-extra-contacts{display:grid;gap:.5rem;margin:.5rem 0}.lead-extra-contacts h4{margin:0}.lead-extra-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem}.lead-extra-heading button,.lead-extra-row>button{display:inline-flex;align-items:center;justify-content:center;gap:.25rem;border:1px solid #cbd5e1;border-radius:4px;padding:.35rem .5rem;background:#fff;color:#334155;cursor:pointer}.lead-extra-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:.5rem;align-items:end}.lead-extra-contacts>small{color:#64748b}@media(max-width:700px){.lead-extra-row{grid-template-columns:1fr}.lead-extra-row>button{justify-self:start}}

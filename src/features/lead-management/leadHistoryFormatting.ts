@@ -5,7 +5,7 @@ export const leadHistoryActionLabels: Record<string, string> = {
   reassign: 'Coordinator reassigned', convert: 'Converted to customer',
 }
 export const leadHistoryFieldLabels: Record<string, string> = {
-  company: 'Company / Lead Name', contact: 'Contact Person', mobile: 'Mobile Number', email: 'Email Address',
+  company: 'Company / Lead Name', contact: 'Contact Person', mobile: 'Mobile Number', email: 'Email Address', additional_contacts: 'Additional contacts',
   city: 'Location / City', address: 'Address', source: 'Lead Source', product: 'Product Interested',
   remarks: 'Remarks', coordinator_id: 'Sales Coordinator', status: 'Lead Status', status_reason: 'Status Reason',
   customer_id: 'Customer ID', last_contact_date: 'Last Contact Date', next_follow_up_date: 'Next Follow-up Date',
