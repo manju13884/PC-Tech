@@ -126,6 +126,8 @@ export async function onRequestPost(context: Context): Promise<Response> {
         productionPlans: lock.production_plans,
       }, 409)
     }
+    const [mapped] = await attachSpecificationLocks(context.env.DB, [{ id: recordId }]) as Array<{ locked_sales_orders?: string }>
+    if (mapped?.locked_sales_orders) return response({ error: `This Product Specification cannot be edited because it is mapped to Sales Order ${mapped.locked_sales_orders}. Clone it to create a new specification.` }, 409)
   }
   if (!customerId || !customerName || !itemId || !itemName) {
     return response({ error: 'Customer and item are required.' }, 400)
@@ -205,13 +207,18 @@ export async function onRequestPost(context: Context): Promise<Response> {
   ]
   let saved
   if (Number.isInteger(recordId) && recordId > 0) {
-    saved = await context.env.DB.prepare(
+    try {
+      saved = await context.env.DB.prepare(
       `UPDATE product_specification_records SET
         product_name = ?, customer_id = ?, customer_name = ?, item_id = ?, item_name = ?, item_sku = ?,
         specification_type = ?, length_mm = ?, width_mm = ?, height_mm = ?, ply = ?, gsm = ?, bf = ?,
         print_required = ?, print_colors = ?, notes = ?, attributes_json = ?, updated_by_user_id = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = ? RETURNING id, updated_at`,
-    ).bind(...commonValues, recordId).first()
+      ).bind(...commonValues, recordId).first()
+    } catch (error) {
+      if (String(error).includes('submitted_request_specification_locked')) return response({ error: 'This Product Specification cannot be edited because it is mapped to a Sales Order. Clone it to create a new specification.' }, 409)
+      throw error
+    }
   } else {
     const inserted = await context.env.DB.prepare(
       `INSERT INTO product_specification_records (

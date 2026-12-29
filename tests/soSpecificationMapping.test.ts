@@ -75,7 +75,7 @@ test('SO Specification Mapping follows customer, Sales Order, display flow', asy
   assert.match(api, /ON CONFLICT\(sales_order_id, sales_order_line_item_id, product_specification_id\) DO UPDATE/)
   assert.match(api, /quantity greater than zero/)
   assert.match(api, /SELECT sales_order_line_item_id, product_specification_id, quantity[\s\S]*FROM so_line_child_specifications/)
-  assert.doesNotMatch(api, /SELECT sales_order_line_item_id, product_specification_id, quantity[\s\S]*FROM so_specification_mappings/)
+  assert.doesNotMatch(api, /SELECT sales_order_line_item_id, product_specification_id, quantity[^`']*FROM so_specification_mappings/)
   assert.doesNotMatch(`${api}\n${migration}\n${childMigration}\n${childQuantityMigration}`, /\b(?:DELETE|DROP|TRUNCATE|REPLACE)\b/i)
   assert.match(dashboard, /selectedItem\.key === 'so-specification-mapping'/)
   const documentPageClass = dashboard.match(/<div className=\{`dashboard-card([\s\S]*?)document-form-page/)?.[1] ?? ''

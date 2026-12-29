@@ -19,14 +19,14 @@ const json = (payload: unknown, status = 200) =>
     headers: { 'Cache-Control': 'no-store' },
   })
 
-async function canView(db: D1Database, roleId: number, roleName: string) {
+async function canView(db: D1Database, roleId: number, roleName: string, menuKey: string) {
   if (roleName === 'SUPERADMIN') return true
   const row = await db
     .prepare(
       `SELECT 1 AS allowed FROM role_menu_permissions
-     WHERE role_id = ? AND menu_key = 'production-planning' AND (can_full = 1 OR can_view = 1)`,
+     WHERE role_id = ? AND menu_key = ? AND (can_full = 1 OR can_view = 1 OR can_create = 1)`,
     )
-    .bind(roleId)
+    .bind(roleId, menuKey)
     .first()
   return Boolean(row)
 }
@@ -37,12 +37,11 @@ export async function onRequestPost(context: Context): Promise<Response> {
     return json({ error: 'Production Planning database is unavailable.' }, 503)
   const user = await getAuthenticatedUser(context.request, db)
   if (!user) return json({ error: 'Authentication required.' }, 401)
-  if (!(await canView(db, user.roleId, user.roleName)))
-    return json({ error: 'Production Planning view access is required.' }, 403)
-
   const body = await context.request
-    .json<{ salesOrderIds?: unknown }>()
-    .catch(() => ({}))
+    .json<{ salesOrderIds?: unknown; requestMode?: boolean }>()
+    .catch(() => ({} as { salesOrderIds?: unknown; requestMode?: boolean }))
+  if (!(await canView(db, user.roleId, user.roleName, body.requestMode ? 'so-prod-request' : 'production-planning')))
+    return json({ error: 'Menu access is required.' }, 403)
   const salesOrderIds = Array.isArray(body.salesOrderIds)
     ? [
         ...new Set(
@@ -141,6 +140,10 @@ export async function onRequestPost(context: Context): Promise<Response> {
     const machineSettings = new Map((machineResult.results ?? []).map((row) => [
       JSON.stringify([row.sales_order_id, row.sales_order_line_item_id]), row,
     ]))
+    const requestResult = await db.prepare(`SELECT sales_order_id, sales_order_line_item_id, SUM(quantity) AS quantity
+      FROM so_prod_requests WHERE sales_order_id IN (SELECT value FROM json_each(?)) GROUP BY sales_order_id, sales_order_line_item_id`)
+      .bind(JSON.stringify(salesOrderIds)).all<{ sales_order_id: string; sales_order_line_item_id: string; quantity: number }>()
+    const requested = new Map((requestResult.results ?? []).map(row => [JSON.stringify([row.sales_order_id, row.sales_order_line_item_id]), Number(row.quantity)]))
     const planned = new Map(
       (plannedResult.results ?? []).map((row) => [
         row.line_id,
@@ -181,7 +184,10 @@ export async function onRequestPost(context: Context): Promise<Response> {
         const invoicedQuantity = additional ? 0 : Math.min(line.quantity, Math.max(0, line.quantity_invoiced))
         const remainingQuantity = Math.max(0, orderedQuantity - invoicedQuantity)
         const childPreviouslyPlanned = planned.get(planningLineId) ?? 0
-        const balance = productionPlanningBalance(orderedQuantity, invoicedQuantity, childPreviouslyPlanned)
+        const requestedQuantity = requested.get(JSON.stringify([order.salesorder_id, planningLineId])) ?? 0
+        const balance = body.requestMode
+          ? Math.max(0, productionPlanningBalance(orderedQuantity, invoicedQuantity, childPreviouslyPlanned) - Math.max(0, requestedQuantity - childPreviouslyPlanned))
+          : Math.min(productionPlanningBalance(orderedQuantity, invoicedQuantity, childPreviouslyPlanned), Math.max(0, requestedQuantity - childPreviouslyPlanned))
         let attributes: Record<string, unknown> = {}
         try {
           attributes = mapping?.attributes_json
@@ -213,6 +219,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
           invoicedQuantity,
           remainingQuantity,
           previouslyPlannedQuantity: childPreviouslyPlanned,
+          requestedQuantity,
           balanceQuantity: balance,
           productionQuantity: balance,
           fluteRun,
@@ -248,7 +255,9 @@ export async function onRequestPost(context: Context): Promise<Response> {
     return json({
       lines: lines.filter(
         (line) =>
-          selectedItems.has(line.itemId) && (line.balanceQuantity > 0 ||
+          selectedItems.has(line.itemId) &&
+          (body.requestMode || line.requestedQuantity > line.previouslyPlannedQuantity) &&
+          (line.balanceQuantity > 0 ||
           line.productionStatus === 'SPECIFICATION_MISSING'),
       ),
     })

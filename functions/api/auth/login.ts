@@ -41,6 +41,7 @@ const ALL_MENU_KEYS = [
   'partition-calculator',
   'deckle-calculator',
   'so-specification-mapping',
+  'so-prod-request',
   'so-production-status',
   'lead-management',
   'product-specifications',

@@ -81,7 +81,7 @@ test('Production Plan API rejects invalid Ups and saves the supplied dimensions 
   const db = { prepare(sql: string) {
     return { sql, values: [] as unknown[], bind(...values: unknown[]) { this.values = values; return this },
       async first() { return { sequence: 0 } },
-      async all() { return { results: sql.includes('FROM so_specification_mappings') ? [{ line_id: 'line1', source_line_id: 'line1', product_specification_id: 1, customer_id: 'c1', customer_name: 'Customer', specification_type: 'Box', ply: 5, attributes_json: JSON.stringify({ paper_layers: [{ flute: 'B' }] }) }] : [] } },
+      async all() { return { results: sql.includes('FROM so_specification_mappings') ? [{ line_id: 'line1', source_line_id: 'line1', product_specification_id: 1, customer_id: 'c1', customer_name: 'Customer', specification_type: 'Box', ply: 5, attributes_json: JSON.stringify({ paper_layers: [{ flute: 'B' }] }) }] : sql.includes('FROM so_prod_requests') ? [{ sales_order_id: 'so1', sales_order_line_item_id: 'line1', quantity: 1000 }] : [] } },
     }
   }, async batch(statements: Array<{ sql: string; values: unknown[] }>) { batches.push(statements) } }
   const line = { salesOrderId: 'so1', lineItemId: 'line1', productionQuantity: 1000, topSheetQuantity: 1000, twoPlyQuantity: 2000, ups: 2, fluteRun: 'B', deckleSize: '110.00', cutLengthCm: 154.2, productionDate: '2099-01-01', deliveryDate: '2099-01-02' }

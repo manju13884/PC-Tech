@@ -46,6 +46,7 @@ import StockReport from './features/inventory/StockReport'
 import { getInventoryVendors, getInventoryVendorsRefreshedAt, refreshInventoryVendors } from './features/inventory/inventoryZohoService'
 import SoSpecificationMapping from './features/so-specification-mapping/SoSpecificationMapping'
 import SoProductionStatus from './features/so-production-status/SoProductionStatus'
+import SoProdRequest from './features/so-prod-request/SoProdRequest'
 import { loadCoaTemplate } from './lib/coaTemplateLoader'
 import type { CoaAnalysisItem, CoaInvoiceValues } from './lib/coaGenerator'
 import { loadCocTemplate } from './lib/templateLoader'
@@ -120,6 +121,12 @@ const menuGroups: MenuGroup[] = [
         title: 'SO Specification Mapping',
         description: 'Map sales-order lines to the required product and production specifications.',
         icon: SlidersHorizontal,
+      },
+      {
+        key: 'so-prod-request',
+        title: 'SO Production Request',
+        description: 'Manage sales order production requests.',
+        icon: ClipboardList,
       },
       {
         key: 'so-production-status',
@@ -2183,7 +2190,7 @@ export default function Dashboard({
         </aside>
 
         <section className="dashboard-content">
-          <div className={`dashboard-card${selectedItem.key === 'home' ? ' home-dashboard-page' : ''}${selectedItem.key === 'coc' || selectedItem.key === 'packing-slip' || selectedItem.key === 'coa' || selectedItem.key === 'data-management' || selectedItem.key === 'master-data' || selectedItem.key === 'admin-configurations' || selectedItem.key === 'product-specifications' || selectedItem.key === 'so-specification-mapping' || selectedItem.key === 'lead-management' || selectedItem.key === 'so-production-status' || selectedItem.key === 'production-planning' || selectedItem.key === 'production-planned' || selectedItem.key === 'job-cards' || selectedItem.key === 'job-tracking' ? ' document-form-page' : ''}${INVENTORY_MENU_KEYS.has(selectedItem.key) ? ' document-form-page' : ''}${selectedItem.key === ADVANCED_BOX_CALCULATOR_ROUTE_KEY ? ' advanced-calculator-dashboard-page' : ''}${PANEL_HEADING_MENU_KEYS.has(selectedItem.key) ? ' dashboard-panel-heading-page' : ''}`}>
+          <div className={`dashboard-card${selectedItem.key === 'home' ? ' home-dashboard-page' : ''}${selectedItem.key === 'coc' || selectedItem.key === 'packing-slip' || selectedItem.key === 'coa' || selectedItem.key === 'data-management' || selectedItem.key === 'master-data' || selectedItem.key === 'admin-configurations' || selectedItem.key === 'product-specifications' || selectedItem.key === 'so-specification-mapping' || selectedItem.key === 'so-prod-request' || selectedItem.key === 'lead-management' || selectedItem.key === 'so-production-status' || selectedItem.key === 'production-planning' || selectedItem.key === 'production-planned' || selectedItem.key === 'job-cards' || selectedItem.key === 'job-tracking' ? ' document-form-page' : ''}${INVENTORY_MENU_KEYS.has(selectedItem.key) ? ' document-form-page' : ''}${selectedItem.key === ADVANCED_BOX_CALCULATOR_ROUTE_KEY ? ' advanced-calculator-dashboard-page' : ''}${PANEL_HEADING_MENU_KEYS.has(selectedItem.key) ? ' dashboard-panel-heading-page' : ''}`}>
             {selectedItem.key !== 'home' && (
               <header className="dashboard-page-heading">
                 <h2>
@@ -2245,6 +2252,9 @@ export default function Dashboard({
                 <SoSpecificationMapping />
               )}
               {selectedItem.key === 'lead-management' && <LeadManagement />}
+              {selectedItem.key === 'so-prod-request' && (
+                <SoProdRequest />
+              )}
               {selectedItem.key === 'so-production-status' && (
                 <SoProductionStatus />
               )}

@@ -94,6 +94,21 @@ def count(db, name):
     return db.execute(f'SELECT COUNT(*) FROM {quote(name)}').fetchone()[0]
 
 
+def initialize_local_request_baseline(source, stage):
+    # Migrations ran before import, so rebuild the local-only baseline after
+    # production plan lines have been copied. Never alter an imported table.
+    if 'so_prod_requests' in tables(source) or 'so_prod_requests' not in tables(stage):
+        return
+    stage.execute('''INSERT INTO so_prod_requests
+        (sales_order_id, sales_order_line_item_id, quantity, ordered_quantity, invoiced_quantity)
+        SELECT l.zoho_sales_order_id, l.zoho_sales_order_line_item_id,
+               SUM(l.production_quantity), MAX(l.ordered_quantity), 0
+        FROM production_plan_lines l JOIN production_plans p ON p.id=l.production_plan_id
+        WHERE p.deleted_at IS NULL AND p.status IN
+          ('PLANNED','TAKEN_FOR_PRODUCTION','PARTIALLY_COMPLETED','COMPLETED','ON_HOLD')
+        GROUP BY l.zoho_sales_order_id, l.zoho_sales_order_line_item_id''')
+
+
 @contextmanager
 def readonly(path):
     db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)
@@ -365,6 +380,7 @@ def main():
                     row[names.index('session_version')] += 1
                     row[names.index('must_change_password')] = 1
             stage.executemany(f'INSERT INTO {quote(table)} ({",".join(quote(name) for name in names)}) VALUES ({",".join("?" for _ in names)})', values)
+        initialize_local_request_baseline(source, stage)
         for admin in admins:
             stage.execute('UPDATE users SET password_hash=?,password_salt=?,must_change_password=? WHERE lower(email)=lower(?)', (admin['password_hash'], admin['password_salt'], admin['must_change_password'], admin['email']))
         for row in source.execute('SELECT name,seq FROM sqlite_sequence'):

@@ -32,7 +32,7 @@ export async function onRequestGet(context: Context): Promise<Response> {
   const salesOrderId = new URL(context.request.url).searchParams.get('sales_order_id')?.trim() ?? ''
   if (!salesOrderId) return json({ error: 'Sales Order is required.' }, 400)
 
-  const [result, childResult] = await Promise.all([
+  const [result, childResult, lockResult] = await Promise.all([
     context.env.DB.prepare(
       `SELECT sales_order_line_item_id, product_specification_id
        FROM so_specification_mappings
@@ -45,8 +45,14 @@ export async function onRequestGet(context: Context): Promise<Response> {
        WHERE sales_order_id = ? AND is_active = 1
        ORDER BY sales_order_line_item_id, display_order, id`,
     ).bind(salesOrderId).all(),
+    context.env.DB.prepare(
+      `SELECT DISTINCT CASE WHEN instr(sales_order_line_item_id, ':child:') > 0
+        THEN substr(sales_order_line_item_id, 1, instr(sales_order_line_item_id, ':child:') - 1)
+        ELSE sales_order_line_item_id END AS line_id
+       FROM so_prod_requests WHERE sales_order_id = ? AND created_by_user_id IS NOT NULL`,
+    ).bind(salesOrderId).all<{ line_id: string }>(),
   ])
-  return json({ mappings: result.results ?? [], childMappings: childResult.results ?? [] })
+  return json({ mappings: result.results ?? [], childMappings: childResult.results ?? [], lockedLineIds: (lockResult.results ?? []).map(row => row.line_id) })
 }
 
 export async function onRequestPost(context: Context): Promise<Response> {
@@ -102,8 +108,27 @@ export async function onRequestPost(context: Context): Promise<Response> {
     return json({ error: 'One or more Product Specifications do not belong to the selected customer.' }, 400)
   }
 
+  const [lockedResult, existingResult, existingChildrenResult] = await Promise.all([
+    context.env.DB.prepare(`SELECT DISTINCT CASE WHEN instr(sales_order_line_item_id, ':child:') > 0
+      THEN substr(sales_order_line_item_id, 1, instr(sales_order_line_item_id, ':child:') - 1) ELSE sales_order_line_item_id END AS line_id
+      FROM so_prod_requests WHERE sales_order_id = ? AND created_by_user_id IS NOT NULL`).bind(salesOrderId).all<{ line_id: string }>(),
+    context.env.DB.prepare('SELECT sales_order_line_item_id, product_specification_id FROM so_specification_mappings WHERE sales_order_id = ?').bind(salesOrderId).all<{ sales_order_line_item_id: string; product_specification_id: number }>(),
+    context.env.DB.prepare('SELECT sales_order_line_item_id, product_specification_id, quantity FROM so_line_child_specifications WHERE sales_order_id = ? AND is_active = 1 ORDER BY display_order, id').bind(salesOrderId).all<{ sales_order_line_item_id: string; product_specification_id: number; quantity: number }>(),
+  ])
+  const locked = new Set((lockedResult.results ?? []).map(row => row.line_id))
+  for (const lineId of locked) {
+    const submitted = submittedByLine.get(lineId)
+    if (!submitted) continue
+    const existing = (existingResult.results ?? []).find(row => row.sales_order_line_item_id === lineId)
+    const children = (existingChildrenResult.results ?? []).filter(row => row.sales_order_line_item_id === lineId)
+    if (!existing || Number(existing.product_specification_id) !== submitted.primary || children.length !== submitted.additional.length ||
+      children.some((child, index) => Number(child.product_specification_id) !== submitted.additional[index].specificationId || Number(child.quantity) !== submitted.additional[index].quantity)) {
+      return json({ error: 'Product Specifications cannot be changed for items with a submitted SO Production Request.' }, 409)
+    }
+  }
+
   const customerName = specificationResult.results?.[0]?.customer_name ?? customerId
-  const statements = salesOrder.line_items.map((line) => context.env.DB!.prepare(
+  const statements = salesOrder.line_items.filter(line => !locked.has(line.line_item_id)).map((line) => context.env.DB!.prepare(
     `INSERT INTO so_specification_mappings (
        sales_order_id, sales_order_number, customer_id, customer_name,
        sales_order_line_item_id, item_id, item_name, product_specification_id,
@@ -124,6 +149,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
     user.id, user.id,
   ))
   for (const line of salesOrder.line_items) {
+    if (locked.has(line.line_item_id)) continue
     statements.push(context.env.DB.prepare(
       `UPDATE so_line_child_specifications
        SET is_active = 0, updated_by_user_id = ?, updated_at = CURRENT_TIMESTAMP
@@ -144,7 +170,12 @@ export async function onRequestPost(context: Context): Promise<Response> {
       ).bind(salesOrder.salesorder_id, line.line_item_id, additional.specificationId, index + 1, user.id, user.id, additional.quantity))
     })
   }
-  await context.env.DB.batch(statements)
+  try {
+    if (statements.length) await context.env.DB.batch(statements)
+  } catch (error) {
+    if (String(error).includes('submitted_request_specification_locked')) return json({ error: 'A production request was submitted. Refresh: its Product Specifications are locked.' }, 409)
+    throw error
+  }
   const additionalMapped = [...submittedByLine.values()].reduce((total, mapping) => total + mapping.additional.length, 0)
   return json({ success: true, mappedItems: salesOrder.line_items.length, additionalMapped })
 }

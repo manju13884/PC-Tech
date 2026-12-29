@@ -450,6 +450,14 @@ export async function onRequestPost(context: Context): Promise<Response> {
     const mappings = new Map(
       (mappingResult.results ?? []).map((row) => [row.line_id, row]),
     )
+    const requestResult = await db.prepare(
+      `SELECT sales_order_id, sales_order_line_item_id, SUM(quantity) AS quantity
+       FROM so_prod_requests WHERE sales_order_line_item_id IN (${placeholders})
+       GROUP BY sales_order_id, sales_order_line_item_id`,
+    ).bind(...lineIds).all<{ sales_order_id: string; sales_order_line_item_id: string; quantity: number }>()
+    const requested = new Map((requestResult.results ?? []).map(row => [
+      JSON.stringify([row.sales_order_id, row.sales_order_line_item_id]), Number(row.quantity) || 0,
+    ]))
     for (const [lineId, cutLength] of cutLengthsCm) {
       const mapping = mappings.get(lineId)
       const sourceLine = remoteLines.get(mapping?.source_line_id ?? lineId)?.line
@@ -485,6 +493,9 @@ export async function onRequestPost(context: Context): Promise<Response> {
     for (const [lineId, quantity] of quantities) {
       const remote = remoteLines.get(lineId)!
       const balance = productionPlanningBalance(remote.line.quantity, remote.line.quantity_invoiced, planned.get(lineId) ?? 0)
+      const requestedBalance = Math.max(0, (requested.get(JSON.stringify([remote.order.salesorder_id, lineId])) ?? 0) - (planned.get(lineId) ?? 0))
+      if (quantity > requestedBalance)
+        return json({ error: `Production quantity cannot exceed the submitted request balance of ${requestedBalance}.`, lineItemId: lineId }, 409)
       if (quantity > balance)
         return json(
           {
@@ -647,6 +658,7 @@ export async function onRequestPost(context: Context): Promise<Response> {
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
     console.error('[production-plans] submission failed', error)
+    if (message.includes('production_quantity_exceeds_request')) return json({ error: 'The requested quantity has already been planned. Refresh and retry.' }, 409)
     if (message.includes('production_quantity_exceeds_balance'))
       return json(
         {

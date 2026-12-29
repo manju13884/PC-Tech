@@ -195,7 +195,6 @@ export default function ProductionPlanning() {
     [customerId, setCustomerId] = useState('')
   const [orders, setOrders] = useState<SalesOrder[]>([]),
     [orderId, setOrderId] = useState('')
-  const [showMissingSpecifications, setShowMissingSpecifications] = useState(false)
   const [lines, setLines] = useState<PlanLine[]>([])
   const [step, setStep] = useState<'select' | 'plan' | 'done'>('select'),
     [loading, setLoading] = useState(true),
@@ -210,7 +209,7 @@ export default function ProductionPlanning() {
       try {
         const [values, response] = await Promise.all([
           getCustomers(),
-          fetch('/api/production-planning/customers?orders=true', { cache: 'no-store', signal: controller.signal }),
+          fetch('/api/production-planning/customers?orders=true&requested=true', { cache: 'no-store', signal: controller.signal }),
         ])
         if (!response.ok) throw new Error('Unable to load eligible Sales Orders.')
         const result: unknown = await response.json()
@@ -261,8 +260,7 @@ export default function ProductionPlanning() {
   }, [])
   const visibleLines = lines.filter((line) =>
     (!customerId || line.customerId === customerId) &&
-    (!orderId || line.salesOrderId === orderId) &&
-    (showMissingSpecifications || line.productionStatus !== 'SPECIFICATION_MISSING'),
+    (!orderId || line.salesOrderId === orderId),
   )
   const included = lines.filter(
       (v) => v.included && v.productionStatus === 'READY',
@@ -402,19 +400,15 @@ export default function ProductionPlanning() {
                 ))}
               </select>
             </label>
-            <label className="production-missing-filter">
-              <input type="checkbox" checked={showMissingSpecifications} onChange={(e) => setShowMissingSpecifications(e.target.checked)} />
-              <span>Show Specification Missing sales orders</span>
-            </label>
           </section>
           <section className="product-spec-panel production-selection-panel">
             <header>
               <div>
                 <h3>
                   <Factory size={16} />
-                  Sales Orders for Production
+                  Submitted SO Production Requests
                 </h3>
-                <p>Only customers with Open, Confirmed, Partially Invoiced, or Overdue sales orders are shown. The Sales Order list includes only orders with these statuses.</p>
+                <p>Plan submitted SO Production Request quantities for Open, Confirmed, Partially Invoiced, or Overdue Sales Orders.</p>
               </div>
             </header>
             <div className="production-order-table-wrap production-lines-scroll">
@@ -425,8 +419,8 @@ export default function ProductionPlanning() {
                   {visibleLines.map(renderPlanningRow)}
                   {!loading && !visibleLines.length && (
                     <tr>
-                      <td colSpan={31} className="production-planning-empty">
-                        No eligible Sales Orders found.
+                      <td colSpan={31} className="production-planning-empty production-request-empty">
+                        No submitted production request quantities are available for planning.
                       </td>
                     </tr>
                   )}

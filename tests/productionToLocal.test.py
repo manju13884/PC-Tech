@@ -70,6 +70,21 @@ class ProductionToLocalSafety(unittest.TestCase):
     def test_current_local_integrations_have_no_external_business_write(self):
         self.assertIn(str(ROOT / '.dev.vars'), utility.integrations())
 
+    def test_local_request_baseline_preserves_existing_active_plans(self):
+        with sqlite3.connect(':memory:') as source, sqlite3.connect(':memory:') as stage:
+            stage.executescript('''
+                CREATE TABLE production_plans(id INTEGER, status TEXT, deleted_at TEXT);
+                CREATE TABLE production_plan_lines(production_plan_id INTEGER, zoho_sales_order_id TEXT,
+                    zoho_sales_order_line_item_id TEXT, production_quantity REAL, ordered_quantity REAL);
+                CREATE TABLE so_prod_requests(sales_order_id TEXT, sales_order_line_item_id TEXT,
+                    quantity REAL, ordered_quantity REAL, invoiced_quantity REAL);
+                INSERT INTO production_plans VALUES (1, 'PLANNED', NULL), (2, 'DRAFT', NULL);
+                INSERT INTO production_plan_lines VALUES (1, 'so', 'line', 10, 100),
+                    (1, 'so', 'line', 5, 100), (2, 'so', 'draft', 8, 100);
+            ''')
+            utility.initialize_local_request_baseline(source, stage)
+            self.assertEqual(stage.execute('SELECT * FROM so_prod_requests').fetchall(), [('so', 'line', 15, 100, 0)])
+
 
 if __name__ == '__main__':
     unittest.main()
