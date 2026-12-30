@@ -25,25 +25,24 @@ export async function attachSpecificationLocks(db: D1Database, rows: unknown[]):
        AND line.zoho_sales_order_line_item_id = child.sales_order_line_item_id || ':child:' || child.product_specification_id
       INNER JOIN production_plans plan ON plan.id = line.production_plan_id
       UNION ALL
-      SELECT requested.id, mapping.sales_order_number, NULL, NULL
+      SELECT requested.id, mapping.sales_order_number, NULL,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM so_prod_requests request
+          WHERE request.sales_order_id = mapping.sales_order_id
+            AND (request.sales_order_line_item_id = mapping.sales_order_line_item_id OR substr(request.sales_order_line_item_id, 1, length(mapping.sales_order_line_item_id || ':child:')) = mapping.sales_order_line_item_id || ':child:')
+            AND request.created_by_user_id IS NOT NULL
+        ) THEN mapping.sales_order_number END
       FROM requested JOIN so_specification_mappings mapping ON mapping.product_specification_id = requested.id
       UNION ALL
-      SELECT requested.id, mapping.sales_order_number, NULL, NULL
+      SELECT requested.id, mapping.sales_order_number, NULL,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM so_prod_requests request
+          WHERE request.sales_order_id = child.sales_order_id
+            AND (request.sales_order_line_item_id = child.sales_order_line_item_id OR substr(request.sales_order_line_item_id, 1, length(child.sales_order_line_item_id || ':child:')) = child.sales_order_line_item_id || ':child:')
+            AND request.created_by_user_id IS NOT NULL
+        ) THEN mapping.sales_order_number END
       FROM requested JOIN so_line_child_specifications child ON child.product_specification_id = requested.id AND child.is_active = 1
       JOIN so_specification_mappings mapping ON mapping.sales_order_id = child.sales_order_id AND mapping.sales_order_line_item_id = child.sales_order_line_item_id
-      UNION ALL
-      SELECT requested.id, mapping.sales_order_number, NULL, mapping.sales_order_number
-      FROM requested JOIN so_specification_mappings mapping ON mapping.product_specification_id = requested.id
-      JOIN so_prod_requests request ON request.sales_order_id = mapping.sales_order_id
-        AND (request.sales_order_line_item_id = mapping.sales_order_line_item_id OR substr(request.sales_order_line_item_id, 1, length(mapping.sales_order_line_item_id || ':child:')) = mapping.sales_order_line_item_id || ':child:')
-        AND request.created_by_user_id IS NOT NULL
-      UNION ALL
-      SELECT requested.id, mapping.sales_order_number, NULL, mapping.sales_order_number
-      FROM requested JOIN so_line_child_specifications child ON child.product_specification_id = requested.id AND child.is_active = 1
-      JOIN so_specification_mappings mapping ON mapping.sales_order_id = child.sales_order_id AND mapping.sales_order_line_item_id = child.sales_order_line_item_id
-      JOIN so_prod_requests request ON request.sales_order_id = child.sales_order_id
-        AND (request.sales_order_line_item_id = child.sales_order_line_item_id OR substr(request.sales_order_line_item_id, 1, length(child.sales_order_line_item_id || ':child:')) = child.sales_order_line_item_id || ':child:')
-        AND request.created_by_user_id IS NOT NULL
     ) associations
     GROUP BY specification_id
   `).bind(ids).all<{ specification_id: number; sales_orders: string; production_plans: string; request_orders: string }>()
