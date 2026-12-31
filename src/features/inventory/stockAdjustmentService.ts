@@ -15,6 +15,9 @@ export interface MaterialStock {
   current_stock: number
   uom: string
   location_name: string
+  ply?: number
+  length_mm?: number
+  width_mm?: number
 }
 
 export interface StockAdjustmentRecord extends Record<string, unknown> {
@@ -60,8 +63,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function getMaterialStocks(): Promise<MaterialStock[]> {
-  const result = await request<{ records: MaterialStock[] }>('/api/material-inventory-records')
-  return result.records
+  const [paper, boards] = await Promise.all([
+    request<{ records: MaterialStock[] }>('/api/material-inventory-records'),
+    request<{ records: MaterialStock[] }>('/api/material-inventory-records?type=board-stock'),
+  ])
+  return [...paper.records, ...boards.records]
 }
 
 export async function getStockAdjustments(filters: Record<string, string> = {}): Promise<StockAdjustmentRecord[]> {

@@ -20,6 +20,10 @@ test('material stock reports board receipts with filters, units and transactions
     assert.equal(all.totals[0].uom, 'Boards')
     assert.equal((await get('material_type=Paper')).rows.length, 0)
     assert.equal((await get('material_type=Boards')).rows.length, 1)
+    assert.equal((await get('material_type=Boards&ply=5&board_length_mm=1200&board_width_mm=800')).rows.length, 1)
+    assert.equal((await get('material_type=Boards&ply=3')).rows.length, 0)
+    assert.equal((await get('material_type=Boards&board_length_mm=999')).rows.length, 0)
+    assert.equal((await get('material_type=Boards&board_width_mm=999')).rows.length, 0)
     assert.equal((await get('transactions=1&inventory_stock_id=-1')).transactions[0].balance, 25)
   } finally { db.close() }
 })

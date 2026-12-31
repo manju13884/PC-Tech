@@ -65,7 +65,26 @@ export async function onRequestGet(context: Context): Promise<Response> {
     LEFT JOIN inventory_stock_ledger l ON l.inventory_stock_id=m.id
     LEFT JOIN users creator ON creator.id=m.created_by_user_id
     GROUP BY m.id
-  ), movements AS (SELECT * FROM receipts UNION ALL SELECT * FROM ledger_entries UNION ALL SELECT * FROM edit_entries)
+  ), board_movements AS (
+    SELECT -2000000000-b.id AS sort_id, b.created_at AS transaction_at, 'Material Receipt' AS transaction_type,
+      'MATERIAL_INVENTORY' AS reference_type, 'PCB-' || printf('%04d',b.id) AS reference_number,
+      'PCB-' || printf('%04d',b.id) AS material_no, b.item_name, '' AS reel_number, '' AS location_name,
+      b.quantity AS in_qty, 0 AS out_qty, b.quantity AS balance, 'Boards' AS uom, 'Material Receipt' AS source,
+      COALESCE(u.full_name,'') AS created_by, COALESCE(u.full_name,'') AS approved_by, 'Material received into Inventory' AS remarks
+    FROM inventory_board_receipts b LEFT JOIN users u ON u.id=b.created_by_user_id
+    UNION ALL
+    SELECT -3000000000-i.id, i.completed_at, 'MATERIAL_ISSUE', 'MATERIAL_ISSUE', 'BMI-' || printf('%06d',i.id),
+      'PCB-' || printf('%04d',b.id), b.item_name, '', '', 0, i.issue_quantity, i.remaining_stock, 'Boards',
+      'MATERIAL_ISSUE', i.issued_by_name, COALESCE(i.completed_by_name,''), COALESCE(i.remarks,'')
+    FROM inventory_board_issues i JOIN inventory_board_receipts b ON b.id=i.board_receipt_id WHERE i.status='COMPLETED'
+    UNION ALL
+    SELECT -4000000000-a.id, a.approved_at, 'Stock Adjustment', 'STOCK_ADJUSTMENT', 'BSA-' || printf('%06d',a.id),
+      'PCB-' || printf('%04d',b.id), b.item_name, '', '',
+      CASE WHEN a.adjustment_type='INCREASE' THEN a.adjustment_qty ELSE 0 END,
+      CASE WHEN a.adjustment_type='DECREASE' THEN a.adjustment_qty ELSE 0 END,
+      a.revised_stock_snapshot, 'Boards', 'STOCK_ADJUSTMENT', a.created_by_name, COALESCE(a.approved_by_name,''), a.remarks
+    FROM inventory_board_adjustments a JOIN inventory_board_receipts b ON b.id=a.board_receipt_id WHERE a.status='APPROVED'
+  ), movements AS (SELECT * FROM receipts UNION ALL SELECT * FROM ledger_entries UNION ALL SELECT * FROM edit_entries UNION ALL SELECT * FROM board_movements)
   SELECT * FROM movements ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
   ORDER BY transaction_at DESC, sort_id DESC LIMIT 1000`
   const result = await db.prepare(query).bind(...values).all()

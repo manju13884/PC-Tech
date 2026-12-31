@@ -1,4 +1,5 @@
 import { getAuthenticatedUser, type AuthenticatedUser } from '../lib/authenticatedUser'
+import { handleBoardAdjustment, listBoardAdjustments } from '../lib/boardStockAdjustments'
 
 interface Env { DB?: D1Database }
 interface Context { request: Request; env: Env }
@@ -45,7 +46,8 @@ export async function onRequestGet(context: Context): Promise<Response> {
      ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
      ORDER BY a.created_at DESC, a.id DESC`,
   ).bind(...values).all()
-  return json({ adjustments: result.results ?? [] })
+  const boards = await listBoardAdjustments(context.env.DB, user, url)
+  return json({ adjustments: [...(result.results ?? []), ...boards].sort((a,b) => String(b.created_at).localeCompare(String(a.created_at))) })
 }
 
 async function getStock(db: D1Database, id: number) {
@@ -64,6 +66,11 @@ export async function onRequestPost(context: Context): Promise<Response> {
   const text = (key: string) => typeof body[key] === 'string' ? body[key].trim() : ''
   const action = text('action') || 'save_draft'
   const id = Number(body.id)
+
+  if (id < 0 || text('material_type') === 'Boards') {
+    const canWrite = await permission(db, user, id < 0 || id > 0 ? 'edit' : 'create')
+    return handleBoardAdjustment(db, user, body, canWrite)
+  }
 
   if (action === 'approve' || action === 'preview_approval') {
     if (user.roleName !== 'SUPERADMIN') return json({ error: 'Only SUPERADMIN can approve Stock Adjustments.' }, 403)

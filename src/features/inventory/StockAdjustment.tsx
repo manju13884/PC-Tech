@@ -10,7 +10,9 @@ const statuses = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED']
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const displayDate = (value: string) => value ? new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(`${value}T00:00:00+05:30`)).replace(/ /g, '-') : '—'
 const number = (value: number) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 }).format(value)
-const materialLabel = (v: MaterialStock) => [v.material_no, v.reel_number, v.paper_type, `${v.gsm} GSM`, v.bf ? `${v.bf} BF` : '', `${v.reel_size_cm} cm`, v.color, v.vendor_name, v.purchase_order_number].filter(Boolean).join(' | ')
+const materialLabel = (v: MaterialStock) => v.material_type === 'Boards'
+  ? [v.material_no, v.item_name, `${v.ply} Ply`, `${v.length_mm} x ${v.width_mm} mm`, v.vendor_name, v.purchase_order_number].filter(Boolean).join(' | ')
+  : [v.material_no, v.reel_number, v.paper_type, `${v.gsm} GSM`, v.bf ? `${v.bf} BF` : '', `${v.reel_size_cm} cm`, v.color, v.vendor_name, v.purchase_order_number].filter(Boolean).join(' | ')
 
 interface Props { userRole?: string }
 interface FormState { id: number | null; adjustmentDate: string; materialType: string; stockId: string; adjustmentType: string; quantity: string; reason: string; otherReason: string; remarks: string; attachment: File | null }
@@ -50,6 +52,7 @@ export default function StockAdjustment({ userRole = '' }: Props) {
   const submit = async (action: 'save_draft' | 'submit') => {
     setError(''); setMessage('')
     if (!form.adjustmentDate || !form.materialType || !form.stockId || !form.adjustmentType || !(qty > 0) || !form.reason || !form.remarks.trim() || (form.reason === 'Other' && !form.otherReason.trim())) { setError('Complete all mandatory Stock Adjustment fields.'); return }
+    if (form.materialType === 'Boards' && !Number.isSafeInteger(qty)) { setError('Enter a whole number of Boards.'); return }
     if (revised < 0) { setError('Revised Stock cannot be negative.'); return }
     setBusy(true)
     try {
@@ -89,8 +92,8 @@ export default function StockAdjustment({ userRole = '' }: Props) {
         <label><span>Adjustment No.</span><input value={filters.adjustment_number ?? ''} onChange={(e) => setFilters({ ...filters, adjustment_number: e.target.value })}/></label>
         <label><span>Date From</span><input type="date" value={filters.date_from ?? ''} onChange={(e) => setFilters({ ...filters, date_from: e.target.value })}/></label>
         <label><span>Date To</span><input type="date" value={filters.date_to ?? ''} onChange={(e) => setFilters({ ...filters, date_to: e.target.value })}/></label>
-        <label><span>Material Type</span><select value={filters.material_type ?? ''} onChange={(e) => setFilters({ ...filters, material_type: e.target.value })}><option value="">All</option><option>Paper</option></select></label>
-        <label><span>Material</span><select value={filters.material ?? ''} onChange={(e) => setFilters({ ...filters, material: e.target.value })}><option value="">All</option>{stocks.map((v) => <option key={v.id} value={v.id}>{v.material_no} | {v.reel_number}</option>)}</select></label>
+        <label><span>Material Type</span><select value={filters.material_type ?? ''} onChange={(e) => setFilters({ ...filters, material_type: e.target.value, material: '' })}><option value="">All</option><option>Paper</option><option>Boards</option></select></label>
+        <label><span>Material</span><select value={filters.material ?? ''} onChange={(e) => setFilters({ ...filters, material: e.target.value })}><option value="">All</option>{stocks.filter(v => !filters.material_type || v.material_type === filters.material_type).map((v) => <option key={v.id} value={v.id}>{v.material_no} | {v.material_type === 'Boards' ? v.item_name : v.reel_number}</option>)}</select></label>
         <label><span>Reason</span><select value={filters.reason ?? ''} onChange={(e) => setFilters({ ...filters, reason: e.target.value })}><option value="">All</option>{reasons.map((v) => <option key={v}>{v}</option>)}</select></label>
         <label><span>Status</span><select value={filters.status ?? ''} onChange={(e) => setFilters({ ...filters, status: e.target.value })}><option value="">All</option>{statuses.map((v) => <option key={v} value={v}>{v.replace('_', ' ')}</option>)}</select></label>
         <label><span>Created By</span><select value={filters.created_by ?? ''} onChange={(e) => setFilters({ ...filters, created_by: e.target.value })}><option value="">All</option>{creators.map((v) => <option key={v}>{v}</option>)}</select></label>
@@ -106,7 +109,7 @@ export default function StockAdjustment({ userRole = '' }: Props) {
       <div className="stock-form-grid">
         <label><span>Adjustment No.</span><input readOnly className="readonly" value={form.id ? records.find((v) => v.id === form.id)?.adjustment_number ?? '' : ''} placeholder="Auto-generated on save"/></label>
         <label><span>Adjustment Date *</span><input type="date" required disabled={viewOnly} value={form.adjustmentDate} onChange={(e) => setForm({ ...form, adjustmentDate: e.target.value })}/></label>
-        <label><span>Material Type *</span><select disabled={viewOnly} value={form.materialType} onChange={(e) => setForm({ ...form, materialType: e.target.value, stockId: '' })}><option>Paper</option></select></label>
+        <label><span>Material Type *</span><select disabled={viewOnly || form.id !== null} value={form.materialType} onChange={(e) => setForm({ ...form, materialType: e.target.value, stockId: '' })}><option>Paper</option><option>Boards</option></select></label>
         <div className="wide"><SearchableDropdown label="Material / Reel *" placeholder="Search Material / Reel" disabled={viewOnly} value={form.stockId} options={stocks.filter((v) => v.material_type === form.materialType).map((v) => ({ id: String(v.id), label: materialLabel(v) }))} emptyMessage="No matching material or reel found." onChange={(stockId) => setForm((currentForm) => ({ ...currentForm, stockId }))}/></div>
         <label><span>Location / Warehouse</span><input readOnly className="readonly" value={selectedStock?.location_name || 'Not configured'}/></label>
         <label><span>Current Stock</span><input readOnly className="readonly" value={selectedStock ? number(current) : ''}/></label>

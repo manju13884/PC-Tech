@@ -24,6 +24,14 @@ export async function onRequestGet(context: Context): Promise<Response> {
      WHERE role_id = ? AND menu_key IN ('material-inventory', 'stock-adjustment') AND (can_full = 1 OR can_view = 1) LIMIT 1`,
   ).bind(user.roleId).first())
   if (!permission) return response({ error: 'Inventory view access is required.' }, 403)
+  if (new URL(context.request.url).searchParams.get('type') === 'board-stock') {
+    const boards = await context.env.DB.prepare(`SELECT -b.id AS id, 'PCB-' || printf('%04d',b.id) AS material_no,
+      'Boards' AS material_type, '' AS paper_type, b.vendor_name, b.purchase_order_number, b.item_name, b.item_description,
+      NULL AS reel_size_cm, '' AS color, NULL AS gsm, NULL AS bf, '' AS reel_number,
+      s.current_stock, 'Boards' AS uom, '' AS location_name, b.ply, b.length_mm, b.width_mm
+      FROM inventory_board_receipts b JOIN inventory_board_balances s ON s.id=b.id WHERE b.status='Available' ORDER BY b.id DESC`).all()
+    return response({ records: boards.results ?? [] })
+  }
   if (new URL(context.request.url).searchParams.get('type') === 'boards') {
     const boards = await context.env.DB.prepare(`SELECT id, vendor_name, purchase_order_number, item_name, ply, length_mm, width_mm, quantity, quantity_unit, status, created_at FROM inventory_board_receipts ORDER BY id DESC`).all()
     return response({ records: boards.results ?? [] })

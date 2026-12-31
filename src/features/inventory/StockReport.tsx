@@ -33,6 +33,9 @@ const initial = () => ({
   bf: "",
   reel_size: "",
   color: "",
+  ply: "",
+  board_length_mm: "",
+  board_width_mm: "",
   supplier: "",
   po_number: "",
   stock_status: "IN_STOCK",
@@ -85,7 +88,9 @@ export default function StockReport({ username, userRole = "" }: { username: str
     void load(initial());
   }, []);
   const change = (key: string, value: string) =>
-    setFilters((current) => ({ ...current, [key]: value, page: "1" }));
+    setFilters((current) => key === "material_type"
+      ? { ...current, material_type: value, paper_type: "", reel_number: "", gsm: "", bf: "", reel_size: "", color: "", ply: "", board_length_mm: "", board_width_mm: "", sort: ["gsm", "bf", "reel_size"].includes(current.sort) && value !== "Paper" ? "material_type" : current.sort, page: "1" }
+      : { ...current, [key]: value, page: "1" });
   const viewTransactions = async (row: StockReportRow) => {
     setBusy(true);
     setError("");
@@ -227,12 +232,21 @@ export default function StockReport({ username, userRole = "" }: { username: str
       )}
       {notice && <p className="stock-report-message success" role="status">{notice}</p>}
       <section className="stock-report-filters">
+        <label>
+          <span>Material Type</span>
+          <select
+            value={filters.material_type}
+            onChange={(e) => change("material_type", e.target.value)}
+          >
+            <option value="">All</option>
+            <option>Paper</option>
+            <option>Boards</option>
+          </select>
+        </label>
         {[
           ["as_on_date", "As On Date", "date"],
-          ["reel_number", "Reel / Lot No.", "text"],
-          ["gsm", "GSM", "number"],
-          ["bf", "BF", "number"],
-          ["reel_size", "Reel Size", "number"],
+          ...(filters.material_type === "Paper" ? [["reel_number", "Reel / Lot No.", "text"], ["gsm", "GSM", "number"], ["bf", "BF", "number"], ["reel_size", "Reel Size", "number"]] : []),
+          ...(filters.material_type === "Boards" ? [["ply", "Ply", "number"], ["board_length_mm", "Length (mm)", "number"], ["board_width_mm", "Width (mm)", "number"]] : []),
           ["po_number", "PO Number", "text"],
         ].map(([key, label, type]) => (
           <label key={key}>
@@ -245,17 +259,6 @@ export default function StockReport({ username, userRole = "" }: { username: str
           </label>
         ))}
         <label>
-          <span>Material Type</span>
-          <select
-            value={filters.material_type}
-            onChange={(e) => change("material_type", e.target.value)}
-          >
-            <option value="">All</option>
-            <option>Paper</option>
-            <option>Boards</option>
-          </select>
-        </label>
-        <label>
           <span>Material</span>
           <input
             placeholder="Material no. or name"
@@ -263,7 +266,7 @@ export default function StockReport({ username, userRole = "" }: { username: str
             onChange={(e) => change("material", e.target.value)}
           />
         </label>
-        <label>
+        {filters.material_type === "Paper" && <><label>
           <span>Paper Type</span>
           <input
             value={filters.paper_type}
@@ -276,7 +279,7 @@ export default function StockReport({ username, userRole = "" }: { username: str
             value={filters.color}
             onChange={(e) => change("color", e.target.value)}
           />
-        </label>
+        </label></>}
         <label>
           <span>Supplier</span>
           <input
@@ -312,9 +315,9 @@ export default function StockReport({ username, userRole = "" }: { username: str
           >
             <option value="material_type">Material Type</option>
             <option value="material">Material</option>
-            <option value="gsm">GSM</option>
+            {filters.material_type === "Paper" && <><option value="gsm">GSM</option>
             <option value="bf">BF</option>
-            <option value="reel_size">Reel Size</option>
+            <option value="reel_size">Reel Size</option></>}
             <option value="closing_stock">Closing Stock</option>
             <option value="last_transaction">Last Transaction</option>
           </select>

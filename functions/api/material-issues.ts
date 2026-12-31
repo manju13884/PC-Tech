@@ -60,7 +60,7 @@ async function validateInvoice(env:Env,invoiceId:string,invoiceNumber:string,cus
 }
 
 async function responseData(db: D1Database, user: AuthenticatedUser) {
-  const [issues, materials] = await Promise.all([
+  const [issues, materials, boards, boardIssues] = await Promise.all([
     db.prepare(issueSelect).all(),
     db.prepare(`SELECT stock.id AS inventory_stock_id,stock.material_no,stock.material_type,stock.paper_type,
       stock.item_name,stock.item_description,stock.reel_number,stock.gsm,stock.bf,stock.reel_size_cm,
@@ -70,8 +70,23 @@ async function responseData(db: D1Database, user: AuthenticatedUser) {
         AND NOT EXISTS(SELECT 1 FROM inventory_reel_reservations reservation
           WHERE reservation.inventory_stock_id=stock.id AND reservation.status='ACTIVE')
       ORDER BY stock.material_type,stock.item_name,stock.reel_number`).all(),
+    db.prepare(`SELECT -b.id AS inventory_stock_id, 'PCB-' || printf('%04d', b.id) AS material_no,
+      'Boards' AS material_type, '' AS paper_type, b.item_name, b.item_description,
+      '' AS reel_number, NULL AS gsm, NULL AS bf, NULL AS reel_size_cm,
+      '' AS color, s.current_stock AS available_stock, 'Boards' AS uom,
+      b.ply, b.length_mm, b.width_mm
+      FROM inventory_board_receipts b JOIN inventory_board_balances s ON s.id=b.id WHERE b.status='Available' AND s.current_stock>0
+      ORDER BY b.item_name, b.id DESC`).all(),
+    db.prepare(`SELECT -i.id AS id, 'BMI-' || printf('%06d',i.id) AS issue_number, i.issue_date,
+      i.zoho_customer_id, i.customer_name, 'Boards' AS material_type, -i.board_receipt_id AS inventory_stock_id,
+      i.original_available_stock, i.issue_quantity, i.remaining_stock, 'Boards' AS uom,
+      i.zoho_invoice_id, i.invoice_number, i.sales_order_number, i.customer_po_number, i.remarks,
+      i.status, i.issued_by_name, i.completed_by_name, i.completed_at, i.created_at,
+      'PCB-' || printf('%04d',b.id) AS material_no, '' AS paper_type, b.item_name, b.item_description,
+      '' AS reel_number, NULL AS gsm, NULL AS bf, NULL AS reel_size_cm, '' AS color
+      FROM inventory_board_issues i JOIN inventory_board_receipts b ON b.id=i.board_receipt_id`).all(),
   ])
-  return { issues: issues.results ?? [], materials: materials.results ?? [], currentUser: { id: user.id, fullName: user.fullName } }
+  return { issues: [...(issues.results ?? []), ...(boardIssues.results ?? [])].sort((a,b) => String(b.created_at).localeCompare(String(a.created_at))), materials: [...(materials.results ?? []), ...(boards.results ?? [])], currentUser: { id: user.id, fullName: user.fullName } }
 }
 
 export async function onRequestGet(context: Context): Promise<Response> {
@@ -92,6 +107,57 @@ export async function onRequestPost(context: Context): Promise<Response> {
   const text = (key:string) => typeof body[key] === 'string' ? body[key].trim() : ''
   const action = text('action') || 'save_draft'
   const id = Number(body.id)
+
+  if ((action === 'complete' && id < 0) || (action !== 'complete' && (text('material_type') === 'Boards' || id < 0))) {
+    if (action === 'complete') {
+      if (!await permission(db,user,'edit')) return json({ error:'Material Issue completion access is required.' },403)
+      if (!Number.isInteger(id)) return json({ error:'Select a valid Material Issue.' },400)
+      const issue=await db.prepare('SELECT * FROM inventory_board_issues WHERE id=?').bind(-id).first<Record<string,unknown>>()
+      if (!issue) return json({ error:'Material Issue was not found.' },404)
+      if (issue.status==='COMPLETED') return json({success:true,id,status:'COMPLETED',remainingStock:issue.remaining_stock,...(await responseData(db,user))})
+      const customer=await cachedCustomer(context.env,String(issue.zoho_customer_id))
+      if (!customer) return json({error:'Please select Customer.'},400)
+      const invoice=await validateInvoice(context.env,String(issue.zoho_invoice_id),String(issue.invoice_number),customer.id)
+      if ('error' in invoice) return json({error:invoice.error},400)
+      try {
+        const updated=await db.prepare(`UPDATE inventory_board_issues SET status='COMPLETED',completed_by_user_id=?,completed_by_name=?,
+          completed_at=CURRENT_TIMESTAMP,updated_by_user_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='DRAFT' RETURNING remaining_stock`)
+          .bind(user.id,user.fullName,user.id,-id).first<{remaining_stock:number}>()
+        if (!updated) return json({error:'This issue has already been completed. Refresh and retry.'},409)
+        return json({success:true,id,status:'COMPLETED',remainingStock:updated.remaining_stock,...(await responseData(db,user))})
+      } catch (error) {
+        console.error('[board-issues] completion failed',error)
+        return json({error:'Board stock or issue status changed. Refresh and review the issue before completing it.'},409)
+      }
+    }
+    if (action !== 'save_draft' || (id > 0) || (id < 0 && text('material_type') !== 'Boards')) return json({error:'An existing issue cannot change material type.'},400)
+    const existing=Number.isInteger(id) && id<0
+    if (!await permission(db,user,existing?'edit':'create')) return json({error:'Material Issue create or edit access is required.'},403)
+    const issueDate=text('issue_date'), customerId=text('zoho_customer_id'), invoiceId=text('zoho_invoice_id'), invoiceNumber=text('invoice_number')
+    const stockId=Number(body.inventory_stock_id), quantity=Number(body.issue_quantity)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)||!customerId||!invoiceId||!invoiceNumber||!Number.isInteger(stockId)||stockId>=0||!Number.isSafeInteger(quantity)||quantity<=0)
+      return json({error:'Complete all mandatory fields and enter a whole number of Boards.'},400)
+    const customer=await cachedCustomer(context.env,customerId)
+    if (!customer) return json({error:'Select a valid Customer from the cached Zoho Books customers.'},400)
+    const invoice=await validateInvoice(context.env,invoiceId,invoiceNumber,customer.id)
+    if ('error' in invoice) return json({error:invoice.error},400)
+    const stock=await db.prepare(`SELECT s.current_stock AS available FROM inventory_board_receipts b
+      JOIN inventory_board_balances s ON s.id=b.id WHERE b.id=? AND b.status='Available'`)
+      .bind(-stockId).first<{available:number}>()
+    if (!stock || quantity>stock.available) return json({error:'Issue Quantity cannot exceed available Board stock.'},400)
+    const values=[issueDate,customer.id,customer.name,-stockId,stock.available,quantity,stock.available-quantity,invoiceId,invoiceNumber,text('sales_order_number')||null,text('customer_po_number')||null,text('remarks')||null]
+    if (existing) {
+      const updated=await db.prepare(`UPDATE inventory_board_issues SET issue_date=?,zoho_customer_id=?,customer_name=?,board_receipt_id=?,
+        original_available_stock=?,issue_quantity=?,remaining_stock=?,zoho_invoice_id=?,invoice_number=?,sales_order_number=?,customer_po_number=?,remarks=?,
+        updated_by_user_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='DRAFT' RETURNING id`).bind(...values,user.id,-id).first()
+      if (!updated) return json({error:'Completed Material Issues are locked and cannot be edited.'},409)
+      return json({success:true,id,status:'DRAFT',...(await responseData(db,user))})
+    }
+    const inserted=await db.prepare(`INSERT INTO inventory_board_issues (issue_date,zoho_customer_id,customer_name,board_receipt_id,original_available_stock,
+      issue_quantity,remaining_stock,zoho_invoice_id,invoice_number,sales_order_number,customer_po_number,remarks,issued_by_user_id,issued_by_name,updated_by_user_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(...values,user.id,user.fullName,user.id).run()
+    return json({success:true,id:-Number(inserted.meta.last_row_id),status:'DRAFT',...(await responseData(db,user))},201)
+  }
 
   if (action === 'complete') {
     if (!await permission(db,user,'edit')) return json({ error: 'Material Issue completion access is required.' }, 403)
