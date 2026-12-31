@@ -6,6 +6,7 @@ import { calculateRequiredPaperQuantity } from './jobCardCalculations';
 import { calculatedCutLengthCm, formatCutLengthExpression } from '../production-planning/cutLength';
 import './job-cards.css';
 import ReelSelector from '../job-tracking/ReelSelector';
+import { applicableProductionStages } from '../../utils/jobCompletionValidation';
 
 interface PaperLayer {
   layer_name?: string;
@@ -57,7 +58,10 @@ export interface JobCardLine {
   dispatch_name?: string | null;
   box_weight_kg?: number | null;
   manufactured_quantity?: number | null;
+  board_selection_id?: number | null;
 }
+
+export interface InventoryBoard { id:number; material_no:string; item_name:string; ply:number; length_mm:number; width_mm:number; available_stock:number }
 
 export interface InventoryReel {
   inventory_stock_id: number;
@@ -636,11 +640,15 @@ function ProductSpecificationDialog({ line, onClose }: { line: JobCardLine; onCl
   );
 }
 
-export function JobCard({ line, processEditable = false, reelEditable = processEditable, supervisorReadOnly = false, defaultSupervisorName = '', savingProcessKey = '', savingFooterKey = '', onProcessValueChange, onProcessStatusChange, onFooterValueChange, inventoryReels = [], onReelSelect, onReelConsume }: { line: JobCardLine; processEditable?: boolean; reelEditable?: boolean; supervisorReadOnly?: boolean; defaultSupervisorName?: string; savingProcessKey?: string; savingFooterKey?: string; onProcessValueChange?: (processName: string, field: ProcessField, value: string) => void; onProcessStatusChange?: (processName: string, status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED', processEntryId?: number) => void; onFooterValueChange?: (field: FooterField, value: string) => void; inventoryReels?: InventoryReel[]; onReelSelect?: (processName: string, reelSlot: 1 | 2, inventoryStockId: number) => void | Promise<void>; onReelConsume?: (processName: string, reelSlot: 1 | 2, outReelWeight: string) => void }) {
+export function JobCard({ line, processEditable = false, reelEditable = processEditable, supervisorReadOnly = false, defaultSupervisorName = '', savingProcessKey = '', savingFooterKey = '', onProcessValueChange, onProcessStatusChange, onFooterValueChange, inventoryReels = [], onReelSelect, onReelConsume, inventoryBoards = [], onBoardSelect }: { line: JobCardLine; processEditable?: boolean; reelEditable?: boolean; supervisorReadOnly?: boolean; defaultSupervisorName?: string; savingProcessKey?: string; savingFooterKey?: string; onProcessValueChange?: (processName: string, field: ProcessField, value: string) => void; onProcessStatusChange?: (processName: string, status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED', processEntryId?: number) => void; onFooterValueChange?: (field: FooterField, value: string) => void; inventoryReels?: InventoryReel[]; onReelSelect?: (processName: string, reelSlot: 1 | 2, inventoryStockId: number) => void | Promise<void>; onReelConsume?: (processName: string, reelSlot: 1 | 2, outReelWeight: string) => void; inventoryBoards?:InventoryBoard[]; onBoardSelect?:(processName:string,boardId:number)=>void }) {
   const attributes = readAttributes(line);
   const { layers, deckle, rotary, rotaryCalculation, slottingSize, boxWeight, bs } = calculated(line);
   const stages = attributes.production_stages ?? [];
   const processEntries = readProcessEntries(line);
+  const isPlantBoard = processEditable && attributes.board_type?.trim().toLowerCase() === 'plant board';
+  const applicableStages = applicableProductionStages(stages, isPlantBoard ? attributes.board_type : undefined);
+  const legacyReelStages = isPlantBoard ? processEntries.filter(entry => ['Paper Cutting', 'Corrugation'].includes(entry.process_name) && entry.process_status !== 'COMPLETED' && (entry.inventory_stock_id || entry.inventory_stock_id_2)).map(entry => entry.process_name) : [];
+  const shownStages = isPlantBoard ? [...new Set([...stages.filter(stage => applicableStages.includes(stage) || legacyReelStages.includes(stage)), ...legacyReelStages])] : stages;
   const size = [line.length_mm, line.width_mm, line.height_mm].filter((value) => value != null).join(' X ');
   const sizeCm = [line.length_mm, line.width_mm, line.height_mm]
     .filter((value) => value != null)
@@ -684,7 +692,7 @@ export function JobCard({ line, processEditable = false, reelEditable = processE
             <th>Printing</th>
             <td colSpan={3}>{line.print_required ? 'Printing Required' : 'No Printing'}</td>
           </tr>
-          <tr>
+          <tr className="job-card-wrap-row">
             <th>Product Spec</th>
             <td colSpan={3}>{line.item_description || line.item_name}</td>
             <th>Joint</th>
@@ -695,7 +703,8 @@ export function JobCard({ line, processEditable = false, reelEditable = processE
             <td>{line.print_colors || '0'}</td>
             <th>Color</th>
             <td>{line.print_colors || shades}</td>
-            <th colSpan={4}></th>
+            <th>Board Type</th>
+            <td colSpan={3}>{attributes.board_type || ''}</td>
           </tr>
           <tr>
             <th>No. of Ply</th>
@@ -764,7 +773,7 @@ export function JobCard({ line, processEditable = false, reelEditable = processE
               </dl>
             </td>
           </tr>
-          <tr>
+          <tr className="job-card-wrap-row">
             <th>Job Remarks</th>
             <td colSpan={3}>{line.plan_remarks || line.specification_notes}</td>
             <th>Die No.</th>
@@ -849,7 +858,7 @@ export function JobCard({ line, processEditable = false, reelEditable = processE
         </tbody>
       </table>
       <h2 className="job-card-heading">PROCESS</h2>
-      {processEditable && <p className={`job-card-reel-guidance${line.job_status === 'COMPLETED' ? ' is-completed' : ''}`}>{line.job_status === 'COMPLETED' ? 'Inventory postings are complete and Reel details are locked.' : 'Reel consumption will be updated when its Process is completed. Reel details remain editable while the Process is Not Started or In Progress.'}</p>}
+      {processEditable && <p className={`job-card-reel-guidance${line.job_status === 'COMPLETED' ? ' is-completed' : ''}`}>{isPlantBoard ? (legacyReelStages.length ? 'Existing reel selections must be resolved before completing this job. Board stock is deducted when the job is completed.' : 'Select a Board in the first process. Board stock is deducted when the job is completed.') : line.job_status === 'COMPLETED' ? 'Inventory postings are complete and Reel details are locked.' : 'Reel consumption will be updated when its Process is completed. Reel details remain editable while the Process is Not Started or In Progress.'}</p>}
       <table className="job-card-process">
         <colgroup>
           <col className="job-card-col-serial" />
@@ -858,9 +867,8 @@ export function JobCard({ line, processEditable = false, reelEditable = processE
           <col className="job-card-col-time" />
           <col className="job-card-col-time" />
           <col className="job-card-col-reel" />
-          <col className="job-card-col-weight" />
-          <col className="job-card-col-weight" />
-          <col className="job-card-col-weight" />
+          {isPlantBoard && <col className="job-card-col-qty" />}
+          {(!isPlantBoard || legacyReelStages.length > 0) && <><col className="job-card-col-weight" /><col className="job-card-col-weight" /><col className="job-card-col-weight" /></>}
           <col className="job-card-col-qty" />
           <col className="job-card-col-qty" />
           <col className="job-card-col-employee" />
@@ -872,17 +880,16 @@ export function JobCard({ line, processEditable = false, reelEditable = processE
             <th>Status</th>
             <th>Start Datetime</th>
             <th>End Datetime</th>
-            <th>{processEditable ? 'Select Reel' : 'Reel No.'}</th>
-            <th>Reel Weight</th>
-            <th>Consumed Weight</th>
-            <th>Remaining Reel Weight</th>
+            <th>{isPlantBoard ? (legacyReelStages.length ? 'Select Board / Reel' : 'Select Board') : processEditable ? 'Select Reel' : 'Reel No.'}</th>
+            {isPlantBoard && <th>Board Qty</th>}
+            {(!isPlantBoard || legacyReelStages.length > 0) && <><th>Reel Weight</th><th>Consumed Weight</th><th>Remaining Reel Weight</th></>}
             <th>In Qty</th>
             <th>Out Qty</th>
             <th>Emp. Name</th>
           </tr>
         </thead>
         <tbody>
-          {(stages.length ? stages : ['Paper Cutting', 'Corrugation', 'Pasting', 'Quality Inspection']).map((stage, index) => {
+          {(isPlantBoard ? shownStages : stages.length ? stages : ['Paper Cutting', 'Corrugation', 'Pasting', 'Quality Inspection']).map((stage, index) => {
             const entry = processEntries.find((value) => value.process_name === stage);
             const processStatus = entry?.process_status ?? 'NOT_STARTED';
             const processCompleted = processStatus === 'COMPLETED';
@@ -942,10 +949,13 @@ export function JobCard({ line, processEditable = false, reelEditable = processE
                     processDateTimeText(entry?.end_datetime)
                   )}
                 </td>
-                <ReelDetailCell stage={stage} label="Reel Number" entry={entry} field="reel_number" secondField="reel_number_2" processEditable={processEditable} reelEditable={reelEditable} savingProcessKey={savingProcessKey} onChange={onProcessValueChange} inventoryReels={inventoryReels} onReelSelect={onReelSelect} onReelConsume={onReelConsume} />
+                {isPlantBoard && !legacyReelStages.includes(stage) ? <td>{stage === applicableStages[0] && <select className="job-card-process-entry" aria-label={`${stage} Select Board`} value={line.board_selection_id ?? ''} disabled={!reelEditable || savingProcessKey === 'board'} onChange={event => onBoardSelect?.(stage, Number(event.target.value))}><option value="">Select Board</option>{inventoryBoards.map(board => <option key={board.id} value={board.id}>{board.material_no} | {board.item_name} | {board.ply} Ply | {board.length_mm} x {board.width_mm} mm | {numberText(board.available_stock)} Boards</option>)}</select>}</td> : <ReelDetailCell stage={stage} label="Reel Number" entry={entry} field="reel_number" secondField="reel_number_2" processEditable={processEditable} reelEditable={reelEditable} savingProcessKey={savingProcessKey} onChange={onProcessValueChange} inventoryReels={inventoryReels} onReelSelect={onReelSelect} onReelConsume={onReelConsume} />}
+                {isPlantBoard && <td>{stage === applicableStages[0] && line.board_selection_id ? numberText(inventoryBoards.find(board => board.id === line.board_selection_id)?.available_stock) : ''}</td>}
+                {(!isPlantBoard || legacyReelStages.length > 0) && <>
                 <ReelDetailCell stage={stage} label="In Reel Weight" entry={entry} field="in_reel_weight" secondField="in_reel_weight_2" numeric processEditable={processEditable} reelEditable={reelEditable} savingProcessKey={savingProcessKey} onChange={onProcessValueChange} inventoryReels={inventoryReels} onReelSelect={onReelSelect} onReelConsume={onReelConsume} />
                 <ReelDetailCell stage={stage} label="Consumed Reel Weight" entry={entry} field="out_reel_weight" secondField="out_reel_weight_2" numeric processEditable={processEditable} reelEditable={reelEditable} savingProcessKey={savingProcessKey} onChange={onProcessValueChange} inventoryReels={inventoryReels} onReelSelect={onReelSelect} onReelConsume={onReelConsume} />
                 <ReelDetailCell stage={stage} label="Remaining Reel Weight" entry={entry} field="remaining_reel_weight" secondField="remaining_reel_weight_2" numeric processEditable={processEditable} reelEditable={reelEditable} savingProcessKey={savingProcessKey} onChange={onProcessValueChange} inventoryReels={inventoryReels} onReelSelect={onReelSelect} onReelConsume={onReelConsume} />
+                </>}
                 <td>
                   {processEditable ? (
                     <input key={`${stage}:in:${entry?.in_quantity ?? ''}`} className="job-card-process-entry" aria-label={`${stage} In Qty`} inputMode="decimal" defaultValue={entry?.in_quantity ?? (stage === 'Paper Cutting' || stage === 'Corrugation' ? 0 : '')} disabled={savingProcessKey === `${stage}:in_quantity`} onBlur={(event) => onProcessValueChange?.(stage, 'in_quantity', event.target.value)} />

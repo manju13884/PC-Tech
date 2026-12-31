@@ -1,6 +1,6 @@
 import { jobTrackingCancellationStatements } from '../lib/jobTrackingCancellation';
 import { getAuthenticatedUser } from '../lib/authenticatedUser';
-import { jobCompletionError } from '../../src/utils/jobCompletionValidation';
+import { jobCompletionError, applicableProductionStages } from '../../src/utils/jobCompletionValidation';
 
 interface Env {
   DB?: D1Database;
@@ -33,7 +33,7 @@ async function permission(db: D1Database, roleId: number, roleName: string, edit
 const selectTrackedJobs = `
   SELECT card.id AS job_card_id, card.job_number, card.status AS job_status, card.created_at AS job_created_at,
     card.updated_at AS job_updated_at, card.supervisor_user_id, card.supervisor_name, card.quality_name, card.dispatch_name,
-    card.box_weight_kg, card.manufactured_quantity, line.id AS production_plan_line_id, plan.plan_number, plan.plan_date,
+    card.box_weight_kg, card.manufactured_quantity, (SELECT board_receipt_id FROM job_card_board_selections WHERE job_card_id=card.id) AS board_selection_id, line.id AS production_plan_line_id, plan.plan_number, plan.plan_date,
     CASE WHEN plan.closure_status = 'CLOSED' THEN 'CLOSED' ELSE plan.status END AS plan_status,
     plan.remarks AS plan_remarks, line.customer_name, line.sales_order_number,
     line.delivery_date, line.item_name, line.item_description, line.customer_po_number, line.production_quantity,
@@ -71,8 +71,8 @@ const availableReels = `SELECT stock.id AS inventory_stock_id, stock.material_no
   ORDER BY stock.reel_number, stock.material_no`;
 
 async function trackedJobsAndReels(db: D1Database, user?: { id: number; fullName: string }) {
-  const [jobs, reels] = await Promise.all([db.prepare(selectTrackedJobs).all(), db.prepare(availableReels).all()]);
-  return { jobs: jobs.results ?? [], reels: reels.results ?? [], ...(user ? { currentUser: { id: user.id, fullName: user.fullName } } : {}) };
+  const [jobs, reels, boards] = await Promise.all([db.prepare(selectTrackedJobs).all(), db.prepare(availableReels).all(), db.prepare(`SELECT b.id,'PCB-' || printf('%04d',b.id) AS material_no,b.item_name,b.ply,b.length_mm,b.width_mm,s.current_stock AS available_stock FROM inventory_board_receipts b JOIN inventory_board_balances s ON s.id=b.id WHERE b.status='Available' ORDER BY b.id DESC`).all()]);
+  return { jobs: jobs.results ?? [], reels: reels.results ?? [], boards: boards.results ?? [], ...(user ? { currentUser: { id: user.id, fullName: user.fullName } } : {}) };
 }
 
 interface ProvisionalReel {
@@ -324,6 +324,28 @@ export async function onRequestPatch(context: Context): Promise<Response> {
   if (!(await permission(db, user.roleId, user.roleName, true))) return json({ error: 'Job Tracking edit access is required.' }, 403);
   const body: Record<string, unknown> = await context.request.json<Record<string, unknown>>().catch(() => ({}));
   const jobCardId = Number(body.jobCardId);
+  if (body.action === 'selectBoard') {
+    const boardId = Number(body.boardId), processName = typeof body.processName === 'string' ? body.processName.trim() : '';
+    if (!Number.isInteger(jobCardId) || jobCardId <= 0 || !Number.isInteger(boardId) || boardId < 0) return json({error:'Select a valid Board.'},400);
+    const job = await db.prepare(`SELECT card.status,spec.attributes_json FROM job_cards card JOIN production_plan_lines line ON line.id=card.production_plan_line_id LEFT JOIN product_specification_records spec ON spec.id=line.approved_specification_revision_id WHERE card.id=?`).bind(jobCardId).first<{status:string;attributes_json:string|null}>();
+    if (!job || ['COMPLETED','CANCELLED'].includes(job.status)) return json({error:'This Job no longer allows Board changes.'},409);
+    let attributes: {board_type?:string;production_stages?:string[]} = {};
+    try { attributes = JSON.parse(job.attributes_json || '{}'); } catch { return json({error:'The job specification is invalid.'},409); }
+    const stages = Array.isArray(attributes.production_stages) ? applicableProductionStages(attributes.production_stages,attributes.board_type) : [];
+    if (attributes.board_type?.trim().toLowerCase() !== 'plant board' || !stages.length || stages[0] !== processName) return json({error:'Select a Board in the first applicable Plant Board process.'},400);
+    if (boardId === 0) return json({error:'Select a Board for this job.'},400);
+    {
+      const board = await db.prepare("SELECT b.id FROM inventory_board_receipts b JOIN inventory_board_balances s ON s.id=b.id WHERE b.id=? AND b.status='Available' AND s.current_stock>0").bind(boardId).first();
+      if (!board) return json({error:'The selected Board is unavailable.'},409);
+      const saved = await db.prepare(`INSERT INTO job_card_board_selections(job_card_id,board_receipt_id,process_name,selected_by_user_id)
+        SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM job_cards WHERE id=? AND status NOT IN ('COMPLETED','CANCELLED'))
+        AND EXISTS(SELECT 1 FROM inventory_board_receipts b JOIN inventory_board_balances v ON v.id=b.id WHERE b.id=? AND b.status='Available' AND v.current_stock>0)
+        ON CONFLICT(job_card_id) DO UPDATE SET board_receipt_id=excluded.board_receipt_id,process_name=excluded.process_name,selected_by_user_id=excluded.selected_by_user_id,selected_at=CURRENT_TIMESTAMP`)
+        .bind(jobCardId,boardId,processName,user.id,jobCardId,boardId).run();
+      if (!saved.meta.changes) return json({error:'The Job or Board stock changed. Refresh and retry.'},409);
+    }
+    return json({success:true,...(await trackedJobsAndReels(db))});
+  }
   if (body.action === 'setProcessStatus') {
     const processName = typeof body.processName === 'string' ? body.processName.trim() : '';
     const processStatus = typeof body.processStatus === 'string' ? body.processStatus.trim().toUpperCase() : '';
@@ -681,7 +703,7 @@ export async function onRequestPatch(context: Context): Promise<Response> {
   if (status === 'COMPLETED' && currentJob.status === 'COMPLETED') return json({ success: true, ...(await trackedJobsAndReels(db, user)) });
   if (status === 'COMPLETED') {
     const completionJob = await db.prepare(`
-      SELECT card.job_number, spec.attributes_json, card.quality_name, card.dispatch_name, card.manufactured_quantity,
+      SELECT card.job_number, spec.attributes_json, card.quality_name, card.dispatch_name, card.manufactured_quantity, line.production_quantity,
         COALESCE((SELECT json_group_array(json_object(
           'process_entry_id', entry.id, 'process_name', entry.process_name, 'process_status', entry.process_status
         )) FROM job_card_process_entries entry WHERE entry.job_card_id=card.id), '[]') AS process_entries_json
@@ -689,7 +711,7 @@ export async function onRequestPatch(context: Context): Promise<Response> {
       INNER JOIN production_plan_lines line ON line.id=card.production_plan_line_id
       LEFT JOIN product_specification_records spec ON spec.id=line.approved_specification_revision_id
       WHERE card.id=?
-    `).bind(jobCardId).first<{ job_number: string; quality_name: string | null; dispatch_name: string | null; manufactured_quantity: number | null; attributes_json: string | null; process_entries_json: string }>();
+    `).bind(jobCardId).first<{ job_number: string; quality_name: string | null; dispatch_name: string | null; manufactured_quantity: number | null; production_quantity:number; attributes_json: string | null; process_entries_json: string }>();
     if (!completionJob) return json({ error: 'Job Card was not found.' }, 404);
     const completionError = jobCompletionError(completionJob);
     if (completionError) return json({ error: completionError }, 409);
@@ -715,6 +737,18 @@ export async function onRequestPatch(context: Context): Promise<Response> {
         },
         409,
       );
+    let boardConsumption: D1PreparedStatement | null = null;
+    let attributes: {board_type?:string;production_stages?:string[]} = {};
+    try { attributes = JSON.parse(completionJob.attributes_json || '{}'); } catch { /* validation above handles invalid configuration */ }
+    if (attributes.board_type?.trim().toLowerCase() === 'plant board') {
+      const quantity = Number(completionJob.production_quantity);
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) return json({error:'Job Card Board Qty must be a positive whole number.'},409);
+      const selection = await db.prepare(`SELECT s.board_receipt_id,s.process_name,v.current_stock FROM job_card_board_selections s JOIN inventory_board_receipts b ON b.id=s.board_receipt_id JOIN inventory_board_balances v ON v.id=b.id WHERE s.job_card_id=? AND b.status='Available'`).bind(jobCardId).first<{board_receipt_id:number;process_name:string;current_stock:number}>();
+      const stages = Array.isArray(attributes.production_stages) ? applicableProductionStages(attributes.production_stages,attributes.board_type) : [];
+      if (!selection || selection.process_name !== stages[0]) return json({error:'Select a Board in the first applicable process before completing this job.'},409);
+      if (selection.current_stock < quantity) return json({error:`Insufficient Board stock. Available: ${selection.current_stock} Boards; Job Card Board Qty: ${quantity}.`},409);
+      boardConsumption = db.prepare(`INSERT INTO job_card_board_consumptions(job_card_id,board_receipt_id,quantity,previous_stock,remaining_stock,created_by_user_id) VALUES(?,?,?,?,?,?)`).bind(jobCardId,selection.board_receipt_id,quantity,selection.current_stock,selection.current_stock-quantity,user.id);
+    }
     const planForJob = `(SELECT line.production_plan_id FROM job_cards card
       INNER JOIN production_plan_lines line ON line.id = card.production_plan_line_id
       WHERE card.id = ?)`;
@@ -727,7 +761,8 @@ export async function onRequestPatch(context: Context): Promise<Response> {
         INNER JOIN production_plan_lines plan_line ON plan_line.id = plan_card.production_plan_line_id
         WHERE plan_line.production_plan_id = ${planForJob} AND plan_card.status <> 'COMPLETED'
       )`;
-    await db.batch([
+    try { await db.batch([
+      ...(boardConsumption ? [boardConsumption] : []),
       db.prepare("UPDATE job_cards SET status='COMPLETED',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status<>'COMPLETED'").bind(jobCardId),
       db
         .prepare(
@@ -752,7 +787,11 @@ export async function onRequestPatch(context: Context): Promise<Response> {
             AND ${allPlanJobsCompleted}`,
         )
         .bind(user.id, user.fullName, user.email, jobCardId, jobCardId, jobCardId),
-    ]);
+    ]); } catch (error) {
+      if (!boardConsumption) throw error;
+      console.error('[job-tracking] Job completion failed',error);
+      return json({error:'The job could not be completed because stock or job status changed. Refresh and retry; no stock was deducted.'},409);
+    }
     return json({ success: true, ...(await trackedJobsAndReels(db)) });
   }
   if (status === 'CANCELLED') {

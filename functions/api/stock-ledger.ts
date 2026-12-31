@@ -84,6 +84,12 @@ export async function onRequestGet(context: Context): Promise<Response> {
       CASE WHEN a.adjustment_type='DECREASE' THEN a.adjustment_qty ELSE 0 END,
       a.revised_stock_snapshot, 'Boards', 'STOCK_ADJUSTMENT', a.created_by_name, COALESCE(a.approved_by_name,''), a.remarks
     FROM inventory_board_adjustments a JOIN inventory_board_receipts b ON b.id=a.board_receipt_id WHERE a.status='APPROVED'
+    UNION ALL
+    SELECT -5000000000-c.id,c.created_at,'PRODUCTION_CONSUMPTION','JOB_TRACKING',j.job_number,
+      'PCB-' || printf('%04d',b.id),b.item_name,'','',0,c.quantity,c.remaining_stock,'Boards',
+      'Job Consumption',COALESCE(u.full_name,''),COALESCE(u.full_name,''),'Plant Board job consumption'
+    FROM job_card_board_consumptions c JOIN inventory_board_receipts b ON b.id=c.board_receipt_id
+    JOIN job_cards j ON j.id=c.job_card_id LEFT JOIN users u ON u.id=c.created_by_user_id
   ), movements AS (SELECT * FROM receipts UNION ALL SELECT * FROM ledger_entries UNION ALL SELECT * FROM edit_entries UNION ALL SELECT * FROM board_movements)
   SELECT * FROM movements ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
   ORDER BY transaction_at DESC, sort_id DESC LIMIT 1000`

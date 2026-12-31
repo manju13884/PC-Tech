@@ -27,6 +27,7 @@ function fixture(){
     CREATE TABLE inventory_reel_reservations(id INTEGER PRIMARY KEY,job_card_id INTEGER,process_entry_id INTEGER REFERENCES job_card_process_entries(id),status TEXT,release_reason TEXT);
     INSERT INTO inventory_reel_reservations VALUES(1,1,1,'ACTIVE',NULL),(2,1,1,'RELEASED','REEL_CHANGED');
     CREATE TABLE job_tracking_reel_consumptions(id INTEGER PRIMARY KEY,job_card_id INTEGER);
+    CREATE TABLE job_card_board_selections(job_card_id INTEGER PRIMARY KEY,board_receipt_id INTEGER);
     CREATE TABLE job_card_status_history(job_card_id INTEGER,job_number TEXT,previous_status TEXT,new_status TEXT,reason TEXT,changed_by_user_id INTEGER,changed_by_name TEXT);`)
   sqlite.exec(readFileSync('migrations/0068_preserve_job_tracking_cancellation_details.sql','utf8'))
   const db={prepare(sql){let values=[];return {
@@ -39,6 +40,7 @@ function fixture(){
 
 test('cancellation archives every working field and reservation history before returning the job to Job Cards',async()=>{
   const f=fixture()
+  f.sqlite.exec('INSERT INTO job_card_board_selections VALUES(1,42)')
   const original=f.sqlite.prepare('SELECT * FROM job_cards WHERE id=1').get()
   const results=await f.db.batch(await f.statements())
   assert.equal(results[0].meta.changes,1)
@@ -53,6 +55,7 @@ test('cancellation archives every working field and reservation history before r
   assert.equal(f.sqlite.prepare('SELECT status FROM job_cards WHERE id=1').get().status,'CREATED')
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM job_card_process_entries').get().n,0)
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM inventory_reel_reservations').get().n,0)
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM job_card_board_selections').get().n,0)
   assert.equal(f.sqlite.prepare('SELECT closure_status FROM production_plans').get().closure_status,'OPEN')
   assert.equal(f.sqlite.prepare('SELECT new_status FROM job_card_status_history').get().new_status,'CANCELLED')
   assert.deepEqual(f.sqlite.prepare('PRAGMA foreign_key_check').all(),[])

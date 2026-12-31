@@ -2,7 +2,7 @@ import { Activity, ChevronRight, FilterX, RefreshCw } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { formatIstDate, formatIstDateTime } from '../../utils/dateTimeFormatting';
 import { jobCompletionError } from '../../utils/jobCompletionValidation';
-import { JobCard, type InventoryReel, type JobCardLine } from '../job-cards/JobCards';
+import { JobCard, type InventoryReel, type InventoryBoard, type JobCardLine } from '../job-cards/JobCards';
 import '../job-cards/job-cards.css';
 import './job-tracking.css';
 
@@ -16,6 +16,7 @@ type TrackedJob = Omit<JobCardLine, 'job_status'> & {
 type JobTrackingResponse = {
   jobs?: TrackedJob[];
   reels?: InventoryReel[];
+  boards?: InventoryBoard[];
   currentUser?: { id: number; fullName: string };
   error?: string;
   reservationMessage?: string;
@@ -36,6 +37,7 @@ type ReelSummary = {
 
 const statusLabel = (status: JobStatus) => (status === 'IN_PROGRESS' ? 'IN PROGRESS' : status);
 const numberText = (value: number) => Number(value).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+const isPlantBoardJob = (job?: TrackedJob) => { try { return JSON.parse(job?.attributes_json || '{}').board_type?.trim().toLowerCase() === 'plant board'; } catch { return false; } };
 const reelSummaries = (job: TrackedJob, processName?: string): ReelSummary[] => {
   try {
     const entries = JSON.parse(job.process_entries_json || '[]') as Array<Record<string, unknown>>;
@@ -68,6 +70,7 @@ const reelSummaries = (job: TrackedJob, processName?: string): ReelSummary[] => 
 export default function JobTracking() {
   const [jobs, setJobs] = useState<TrackedJob[]>([]);
   const [inventoryReels, setInventoryReels] = useState<InventoryReel[]>([]);
+  const [inventoryBoards, setInventoryBoards] = useState<InventoryBoard[]>([]);
   const [currentUser, setCurrentUser] = useState({ id: 0, fullName: '' });
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<'ALL' | JobStatus>('ALL');
@@ -100,6 +103,7 @@ export default function JobTracking() {
       if (!response.ok) throw new Error(data.error || 'Unable to load Job Tracking.');
       setJobs(Array.isArray(data.jobs) ? data.jobs : []);
       setInventoryReels(Array.isArray(data.reels) ? data.reels : []);
+      setInventoryBoards(Array.isArray(data.boards) ? data.boards : []);
       if (data.currentUser) setCurrentUser(data.currentUser);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to load Job Tracking.');
@@ -139,10 +143,11 @@ export default function JobTracking() {
       if (!response.ok) throw new Error(data.error || 'Unable to update Job Card status.');
       setJobs(Array.isArray(data.jobs) ? data.jobs : []);
       if (Array.isArray(data.reels)) setInventoryReels(data.reels);
+      if (Array.isArray(data.boards)) setInventoryBoards(data.boards);
       if (nextStatus === 'COMPLETED')
         setNotice({
           kind: 'success',
-          text: 'Job completed successfully. Process Inventory postings were already finalized.',
+          text: isPlantBoardJob(jobs.find(job => job.job_card_id === jobCardId)) ? 'Job completed successfully. The Job Card Board Qty was deducted from the selected Board.' : 'Job completed successfully. Process Inventory postings were already finalized.',
         });
       else if (data.reservationMessage) {
         setNotice({ kind: 'success', text: data.reservationMessage });
@@ -172,7 +177,7 @@ export default function JobTracking() {
       if (jobs.find((job) => job.job_card_id === jobCardId)?.job_status !== 'COMPLETED') {
         setNotice({
           kind: 'success',
-          text: 'Process saved. Reel consumption is provisional. Inventory will be updated when the Process is completed.',
+          text: isPlantBoardJob(jobs.find(job => job.job_card_id === jobCardId)) ? 'Process saved. Board stock will be deducted when the job is completed.' : 'Process saved. Reel consumption is provisional. Inventory will be updated when the Process is completed.',
         });
       }
     } catch (reason) {
@@ -186,6 +191,18 @@ export default function JobTracking() {
       const job = jobs.find((value) => value.job_card_id === jobCardId);
       if (job) setTrackingCancellation(job);
       return;
+    }
+    const job = jobs.find((value) => value.job_card_id === jobCardId);
+    if (nextStatus === 'COMPLETED' && job && isPlantBoardJob(job)) {
+      const completionError = jobCompletionError(job);
+      if (completionError) { setError(completionError); return; }
+      const board = inventoryBoards.find(value => value.id === job.board_selection_id);
+      if (!board) { setError('Select an available Board in the first process before completing this job.'); return; }
+      const quantity = Number(job.production_quantity);
+      if (!Number.isSafeInteger(quantity) || quantity <= 0 || board.available_stock < quantity) {
+        setError(`Job Card Board Qty must be a positive whole number and cannot exceed available stock (${numberText(board.available_stock)} Boards).`); return;
+      }
+      if (!window.confirm(`Complete ${job.job_number} and deduct ${numberText(quantity)} Boards from ${board.material_no}?\n\nAvailable stock: ${numberText(board.available_stock)} Boards\nStock after completion: ${numberText(board.available_stock - quantity)} Boards`)) return;
     }
     void saveStatus(jobCardId, nextStatus);
   };
@@ -219,7 +236,7 @@ export default function JobTracking() {
       } else
         setNotice({
           kind: 'info',
-          text: processStatus === 'IN_PROGRESS' ? 'Reel consumption will be updated when this Process is completed.' : 'Process status updated. No Inventory movement was posted.',
+          text: processStatus === 'IN_PROGRESS' ? (isPlantBoardJob(jobs.find(job => job.job_card_id === jobCardId)) ? 'Board stock will be deducted when the job is completed.' : 'Reel consumption will be updated when this Process is completed.') : 'Process status updated. No Inventory movement was posted.',
         });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update Process status.');
@@ -274,6 +291,17 @@ export default function JobTracking() {
     } finally {
       setSavingProcessKey('');
     }
+  };
+  const selectBoard = async (jobCardId:number, processName:string, boardId:number) => {
+    setSavingProcessKey(`${jobCardId}:board`); setError('');
+    try {
+      const response=await fetch('/api/job-tracking',{method:'PATCH',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'selectBoard',jobCardId,processName,boardId})});
+      const data=(await response.json().catch(()=>({}))) as JobTrackingResponse;
+      if(!response.ok) throw new Error(data.error || 'Unable to select Board.');
+      setJobs(Array.isArray(data.jobs)?data.jobs:[]); if(Array.isArray(data.reels))setInventoryReels(data.reels); if(Array.isArray(data.boards))setInventoryBoards(data.boards);
+      setNotice({kind:'success',text:'Board selection saved. Stock will be deducted when the job is completed.'});
+    } catch(reason) { setError(reason instanceof Error?reason.message:'Unable to select Board.'); }
+    finally { setSavingProcessKey(''); }
   };
   const updateFooterValue = async (jobCardId: number, footerField: 'supervisor_name' | 'quality_name' | 'dispatch_name' | 'box_weight_kg' | 'manufactured_quantity', value: string) => {
     setSavingFooterKey(`${jobCardId}:${footerField}`);
@@ -434,7 +462,7 @@ export default function JobTracking() {
                     <tr className="job-tracking-detail-row">
                       <td colSpan={13}>
                         <div className="job-tracking-expanded-card">
-                          <JobCard line={job} processEditable supervisorReadOnly defaultSupervisorName={currentUser.fullName} reelEditable={job.job_status !== 'COMPLETED' && job.job_status !== 'CANCELLED'} savingProcessKey={savingProcessKey.replace(`${job.job_card_id}:`, '')} savingFooterKey={savingFooterKey.replace(`${job.job_card_id}:`, '')} inventoryReels={inventoryReels.filter((reel) => !reel.reserved_job_card_id || reel.reserved_job_card_id === job.job_card_id)} onReelSelect={(processName, reelSlot, inventoryStockId) => updateReel(job.job_card_id, processName, reelSlot, { action: 'selectReel', inventoryStockId })} onReelConsume={(processName, reelSlot, outReelWeight) => void updateReel(job.job_card_id, processName, reelSlot, { action: 'saveReelWeight', outReelWeight })} onProcessValueChange={(processName, field, value) => void updateProcessValue(job.job_card_id, processName, field, value)} onProcessStatusChange={(processName, nextStatus, processEntryId) => updateProcessStatus(job.job_card_id, processName, nextStatus, processEntryId)} onFooterValueChange={(field, value) => void updateFooterValue(job.job_card_id, field, value)} />
+                          <JobCard line={job} processEditable supervisorReadOnly defaultSupervisorName={currentUser.fullName} reelEditable={job.job_status !== 'COMPLETED' && job.job_status !== 'CANCELLED'} savingProcessKey={savingProcessKey.replace(`${job.job_card_id}:`, '')} savingFooterKey={savingFooterKey.replace(`${job.job_card_id}:`, '')} inventoryBoards={inventoryBoards} onBoardSelect={(processName, boardId) => void selectBoard(job.job_card_id, processName, boardId)} inventoryReels={inventoryReels.filter((reel) => !reel.reserved_job_card_id || reel.reserved_job_card_id === job.job_card_id)} onReelSelect={(processName, reelSlot, inventoryStockId) => updateReel(job.job_card_id, processName, reelSlot, { action: 'selectReel', inventoryStockId })} onReelConsume={(processName, reelSlot, outReelWeight) => void updateReel(job.job_card_id, processName, reelSlot, { action: 'saveReelWeight', outReelWeight })} onProcessValueChange={(processName, field, value) => void updateProcessValue(job.job_card_id, processName, field, value)} onProcessStatusChange={(processName, nextStatus, processEntryId) => updateProcessStatus(job.job_card_id, processName, nextStatus, processEntryId)} onFooterValueChange={(field, value) => void updateFooterValue(job.job_card_id, field, value)} />
                         </div>
                       </td>
                     </tr>
@@ -491,7 +519,7 @@ export default function JobTracking() {
                   </div>
                 </dl>
               ))}
-              <p>Completing this Process will update Inventory and release the Reel for reuse if remaining weight is available.</p>
+              <p>{isPlantBoardJob(processCompletion.job) && reelSummaries(processCompletion.job, processCompletion.processName).length === 0 ? 'Board stock will be deducted when the job is completed.' : 'Completing this Process will update Inventory and release the Reel for reuse if remaining weight is available.'}</p>
             </div>
             <footer>
               <button type="button" onClick={() => setProcessCompletion(null)}>

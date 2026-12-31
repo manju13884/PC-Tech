@@ -40,5 +40,6 @@ export async function jobTrackingCancellationStatements(
         SELECT 1 FROM job_cards card INNER JOIN production_plan_lines line ON line.id=card.production_plan_line_id
         WHERE line.production_plan_id=production_plans.id AND card.status<>'COMPLETED'
       ))`).bind(cancellation.production_plan_id,token),
+    db.prepare(`DELETE FROM job_card_board_selections WHERE job_card_id=? AND ${guard}`).bind(jobCardId,token),
   ]
 }

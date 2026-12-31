@@ -76,5 +76,6 @@
   "0075_correct_so_prod_request_balance.sql": "949ec88193c7b289d3063e75c6fa04cd50d0bac74e22793b8ae1e6bb68e00dfe",
   "0076_lock_submitted_request_specifications.sql": "a7382db78ac8a04a2de521a2e203537c532b66ec78cec3c1a0542d54b3252113",
   "0077_create_board_material_issues.sql": "d821ae538f9c02e5e937d59ee88a1389790eec34b4603957a79e4dae6dee2ff1",
-  "0078_create_board_stock_adjustments.sql": "d02018be365637b345f97c91d29b7692201d8eb72c82fee459d199a14df37682"
+  "0078_create_board_stock_adjustments.sql": "d02018be365637b345f97c91d29b7692201d8eb72c82fee459d199a14df37682",
+  "0079_create_job_board_consumption.sql": "9b6f81ca55bcea2b14509221cfdddf6dcf61369b080501c3293e344103ddebaa"
 }

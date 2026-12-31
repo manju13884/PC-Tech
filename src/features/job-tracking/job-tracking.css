@@ -59,6 +59,7 @@
 .job-tracking-expanded-card .job-card-sheet h2 { border-top: 1px solid #334155; border-bottom: 1px solid #334155; padding: 5px; background: #dbe5ef; }
 .job-tracking-expanded-card table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .job-tracking-expanded-card th,.job-tracking-expanded-card td { height:29px; border:1px solid #4b5563; padding:3px 5px; overflow-wrap:anywhere; vertical-align:middle; }
+.job-tracking-list .job-tracking-expanded-card .job-card-master tr.job-card-wrap-row > td:first-of-type { height:auto; white-space:pre-wrap; overflow-wrap:anywhere; word-break:normal; }
 .job-tracking-expanded-card th { background: #edf1f5; font-size: 9px; font-weight: 800; text-transform: uppercase; }
 .job-tracking-expanded-card .job-card-items th,.job-tracking-expanded-card .job-card-process th { background:#e5e7eb; color:#111827; text-align:center; }
 .job-tracking-expanded-card .job-card-items td,.job-tracking-expanded-card .job-card-process td { text-align: center; }

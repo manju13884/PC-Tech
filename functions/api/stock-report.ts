@@ -59,7 +59,12 @@ export async function onRequestGet(context: Context): Promise<Response> {
         'Boards' AS uom, 'STOCK_ADJUSTMENT' AS source, a.created_by_name AS created_by, a.approved_by_name AS approved_by
         FROM inventory_board_adjustments a WHERE a.board_receipt_id=? AND a.status='APPROVED'
           AND a.approved_at < datetime(?,'+1 day','-5 hours','-30 minutes')`).bind(board.id,asOnDate).all()
-      const movements=[...(issues.results ?? []),...(adjustments.results ?? [])].sort((a,b)=>String(a.transaction_date).localeCompare(String(b.transaction_date)))
+      const consumption = await context.env.DB.prepare(`SELECT c.created_at AS transaction_date, 'Production / Job Consumption' AS transaction_type,
+        j.job_number AS reference_number, 0 AS in_qty, c.quantity AS out_qty, c.remaining_stock AS balance,
+        'Boards' AS uom, 'JOB_TRACKING' AS source, u.full_name AS created_by, u.full_name AS approved_by
+        FROM job_card_board_consumptions c JOIN job_cards j ON j.id=c.job_card_id LEFT JOIN users u ON u.id=c.created_by_user_id
+        WHERE c.board_receipt_id=? AND c.created_at < datetime(?,'+1 day','-5 hours','-30 minutes')`).bind(board.id,asOnDate).all()
+      const movements=[...(issues.results ?? []),...(adjustments.results ?? []),...(consumption.results ?? [])].sort((a,b)=>String(a.transaction_date).localeCompare(String(b.transaction_date)))
       return json({ transactions: [{ transaction_date: board.created_at, transaction_type: 'Material Receipt', reference_number: `PCB-${String(board.id).padStart(4, '0')}`, in_qty: board.quantity, out_qty: 0, balance: board.quantity, uom: 'Boards', source: 'MATERIAL_INVENTORY', created_by: '', approved_by: '' }, ...movements] })
     }
     if (!Number.isInteger(stockId) || stockId <= 0) return json({ error: 'Inventory stock record is required.' }, 400)
@@ -185,10 +190,10 @@ export async function onRequestGet(context: Context): Promise<Response> {
       SELECT -b.id, 'Boards', 'PCB-' || printf('%04d', b.id), '', '', NULL, NULL, NULL,
         '', b.vendor_id, b.vendor_name, b.purchase_order_id, b.purchase_order_number,
         b.purchase_order_line_item_id, b.item_name, b.item_description, b.po_quantity, b.po_unit, '',
-        0, b.status, 0, b.quantity, COALESCE(bi.issued,0), 0, COALESCE(ba.increased,0), COALESCE(ba.decreased,0),
-        b.quantity-COALESCE(bi.issued,0)+COALESCE(ba.increased,0)-COALESCE(ba.decreased,0), 'Boards',
-        CASE WHEN b.status = 'Hold' THEN 'Hold' WHEN b.quantity-COALESCE(bi.issued,0)+COALESCE(ba.increased,0)-COALESCE(ba.decreased,0)<=0 THEN 'Consumed' ELSE 'Available' END, NULL, 0, 0, 0,
-        MAX(b.created_at,COALESCE(bi.last_transaction,b.created_at),COALESCE(ba.last_transaction,b.created_at)), b.created_at, b.ply, b.length_mm, b.width_mm
+        0, b.status, 0, b.quantity, COALESCE(bi.issued,0)+COALESCE(bc.consumed,0), 0, COALESCE(ba.increased,0), COALESCE(ba.decreased,0),
+        b.quantity-COALESCE(bi.issued,0)+COALESCE(ba.increased,0)-COALESCE(ba.decreased,0)-COALESCE(bc.consumed,0), 'Boards',
+        CASE WHEN b.status = 'Hold' THEN 'Hold' WHEN b.quantity-COALESCE(bi.issued,0)+COALESCE(ba.increased,0)-COALESCE(ba.decreased,0)-COALESCE(bc.consumed,0)<=0 THEN 'Consumed' ELSE 'Available' END, NULL, 0, 0, 0,
+        MAX(b.created_at,COALESCE(bi.last_transaction,b.created_at),COALESCE(ba.last_transaction,b.created_at),COALESCE(bc.last_transaction,b.created_at)), b.created_at, b.ply, b.length_mm, b.width_mm
       FROM inventory_board_receipts b LEFT JOIN (
         SELECT board_receipt_id, SUM(issue_quantity) AS issued, MAX(completed_at) AS last_transaction
         FROM inventory_board_issues WHERE status='COMPLETED' AND completed_at < datetime(?,'+1 day','-5 hours','-30 minutes') GROUP BY board_receipt_id
@@ -196,9 +201,12 @@ export async function onRequestGet(context: Context): Promise<Response> {
         SELECT board_receipt_id, SUM(CASE WHEN adjustment_type='INCREASE' THEN adjustment_qty ELSE 0 END) AS increased,
           SUM(CASE WHEN adjustment_type='DECREASE' THEN adjustment_qty ELSE 0 END) AS decreased, MAX(approved_at) AS last_transaction
         FROM inventory_board_adjustments WHERE status='APPROVED' AND approved_at < datetime(?,'+1 day','-5 hours','-30 minutes') GROUP BY board_receipt_id
-      ) ba ON ba.board_receipt_id=b.id WHERE ${boardClauses.join(' AND ')}
+      ) ba ON ba.board_receipt_id=b.id LEFT JOIN (
+        SELECT board_receipt_id,SUM(quantity) AS consumed,MAX(created_at) AS last_transaction FROM job_card_board_consumptions
+        WHERE created_at < datetime(?,'+1 day','-5 hours','-30 minutes') GROUP BY board_receipt_id
+      ) bc ON bc.board_receipt_id=b.id WHERE ${boardClauses.join(' AND ')}
     )`
-  const commonValues = [asOnDate, ...filterValues, asOnDate, asOnDate, ...boardValues]
+  const commonValues = [asOnDate, ...filterValues, asOnDate, asOnDate, asOnDate, ...boardValues]
   const whereStatus = statusClause ? `WHERE ${statusClause}` : ''
   const [count, rows, totals] = await Promise.all([
     context.env.DB.prepare(`${cte} SELECT COUNT(*) count FROM report ${whereStatus}`).bind(...commonValues).first<{ count: number }>(),

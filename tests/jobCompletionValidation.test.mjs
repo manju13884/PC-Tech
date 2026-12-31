@@ -31,7 +31,7 @@ function job(assigned, statuses) {
     process_entries_json: JSON.stringify(statuses.map((status, index) => ({ process_entry_id: index + 1, process_name: assigned[index], process_status: status }))),
   };
 }
-async function complete(record, currentStatus = 'IN_PROGRESS', failBatch = false) {
+async function complete(record, currentStatus = 'IN_PROGRESS', failBatch = false, boardSelection = null) {
   const batches = [];
   const reads = [];
   const db = {
@@ -43,6 +43,7 @@ async function complete(record, currentStatus = 'IN_PROGRESS', failBatch = false
           reads.push(statement);
           if (sql === 'SELECT status FROM job_cards WHERE id = ?') return { status: currentStatus };
           if (sql.includes('SELECT card.job_number, spec.attributes_json')) return record;
+          if (sql.includes('SELECT s.board_receipt_id')) return boardSelection;
           if (sql.includes('inventory_reel_reservations') || sql.includes('inventory_stock_id IS NOT NULL')) return null;
           assert.fail(`Unexpected read: ${sql}`);
         },
@@ -57,6 +58,25 @@ async function complete(record, currentStatus = 'IN_PROGRESS', failBatch = false
   }) });
   return { response, body: await response.json(), batches, reads };
 }
+
+test('Plant Board skips paper processes and deducts Job Card Board Qty only when completed', async () => {
+  const record=job(['Paper Cutting','Corrugation','Pasting','Rotary / Creasing'],['NOT_STARTED','NOT_STARTED','NOT_STARTED','COMPLETED']);
+  record.attributes_json=JSON.stringify({board_type:'Plant Board',production_stages:['Paper Cutting','Corrugation','Pasting','Rotary / Creasing']});
+  record.production_quantity=8;
+  assert.equal(validation.jobCompletionError(record),null);
+  const missing=await complete(record);
+  assert.equal(missing.response.status,409);
+  assert.match(missing.body.error,/Select a Board/);
+  assert.equal(missing.batches.length,0);
+  const insufficient=await complete(record,'IN_PROGRESS',false,{board_receipt_id:1,process_name:'Rotary / Creasing',current_stock:7});
+  assert.equal(insufficient.response.status,409);
+  assert.equal(insufficient.batches.length,0);
+  const result=await complete(record,'IN_PROGRESS',false,{board_receipt_id:1,process_name:'Rotary / Creasing',current_stock:10});
+  assert.equal(result.response.status,200);
+  assert.match(result.batches[0][0].sql,/INSERT INTO job_card_board_consumptions/);
+  assert.deepEqual(result.batches[0][0].values,[10,1,8,10,2,1]);
+  assert.match(result.batches[0][1].sql,/UPDATE job_cards SET status='COMPLETED'/);
+});
 
 for (const incomplete of ['IN_PROGRESS', 'NOT_STARTED', 'CANCELLED', null, 'SKIPPED']) {
   test(`UI validation and direct API completion reject ${incomplete} without writes`, async () => {

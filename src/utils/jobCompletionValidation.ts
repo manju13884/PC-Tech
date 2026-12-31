@@ -1,3 +1,9 @@
+export function applicableProductionStages(stages: string[], boardType?: string): string[] {
+  return boardType?.trim().toLowerCase() === 'plant board'
+    ? stages.filter(stage => !['Paper Cutting', 'Corrugation', 'Pasting'].includes(stage))
+    : stages;
+}
+
 type ProcessEntry = { process_name?: string; process_status?: string | null };
 
 // Assignments live on the approved specification; entries use the existing
@@ -14,7 +20,7 @@ export function jobCompletionError(job: {
   try {
     const attributes = JSON.parse(job.attributes_json || '{}');
     if (Array.isArray(attributes?.production_stages)) {
-      stages = [...new Set<string>(attributes.production_stages.filter((stage: unknown) => typeof stage === 'string' && stage.trim()))];
+      stages = applicableProductionStages([...new Set<string>(attributes.production_stages.filter((stage: unknown) => typeof stage === 'string' && stage.trim()))], attributes.board_type);
     }
   } catch { /* Missing/invalid configuration must not permit completion. */ }
   try {
